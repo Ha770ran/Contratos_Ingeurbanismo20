@@ -1,0 +1,216 @@
+<!-- templates/form_prestacion_de_servicios.html -->
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+  <title>Formulario: Contrato de Prestaciòn de Servicios</title>
+  <!-- Bootstrap 5 CDN -->
+  <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/css/bootstrap.min.css" rel="stylesheet">
+  <!-- Estilos personalizados -->
+  <style>
+    body {
+      background-color: #f4f7f6;
+      font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+    }
+    .card {
+      border: none;
+      box-shadow: 0 4px 8px rgba(0,0,0,0.1);
+    }
+    .card-header {
+      background-color: #0056b3;
+      color: white;
+    }
+    .btn-primary {
+      background-color: #004a99;
+      border-color: #004a99;
+    }
+    .form-label {
+      font-weight: 500;
+    }
+    .form-section-title {
+      color: #0056b3;
+      border-bottom: 2px solid #0056b3;
+      padding-bottom: 5px;
+      margin-top: 20px;
+      margin-bottom: 20px;
+    }
+  </style>
+</head>
+<body>
+
+<div class="container my-5">
+  <div class="card">
+    <div class="card-header text-center">
+      <h2 class="mb-0">Contrato de Prestaciòn de Servicios</h2>
+    </div>
+    <div class="card-body p-4 p-md-5">
+      <!-- La acción del formulario apunta a la ruta definida en app_laboral.py -->
+      <form action="/create_prestacion" method="post">
+
+        <h4 class="form-section-title">Información del Contratante</h4>
+        <div class="row g-3">
+          <div class="col-md-6">
+            <label for="contract_number" class="form-label">Numero de Contrato:</label>
+            <input type="text" class="form-control" id="contract_number" name="contract_number" requerid>
+          </div>
+          <div class="col-md-6">
+            <label for="signature_date" class="form-label">Fecha del Contrato:</label>
+            <input type="date" class="form-control" id="signature_date" name="signature_date" required>
+          </div>
+          <div class="col-md-6">
+            <label for="employer_name" class="form-label">Nombre o Razón Social del Contratante:</label>
+            <input type="text" class="form-control" id="employer_name" name="employer_name" required>
+          </div>
+          <div class="col-md-6">
+            <label for="employer_nit" class="form-label">NIT del Contratante:</label>
+            <input type="text" class="form-control" id="employer_nit" name="employer_nit" required>
+          </div>
+          <div class="col-md-6">
+            <label for="legal_representative" class="form-label">Representante Legal Nombre Contratante:</label>
+            <input type="text" class="form-control" id="legal_representative" name="legal_representative" requerid>
+          </div>
+          <div class="col-md-6">
+            <label for="legal_representative_id" class="form-label">Representante Legal Contratante Cedula:</label>
+            <input type="text" class="form-control" id="legal_representative_id" name="legal_representative_id" requerid>
+          </div>
+          <div class="col-md-6">
+            <label for="employer_address" class="form-label">Dirección del Contratante:</label>
+            <input type="text" class="form-control" id="employer_address" name="employer_address" required>
+          </div>
+          <div class="col-md-6">
+            <label for="employer_email" class="form-label">Correo electronico del Contratante:</label>
+            <input type="text" class="form-control" id="employer_email" name="employer_email" required>
+          </div>
+
+        <h4 class="form-section-title">Información del Contratista</h4>
+        <div class="row g-3">
+          <div class="col-md-6">
+            <label for="contractor_name" class="form-label">Nombre del Contratista:</label>
+            <input type="text" class="form-control" id="contractor_name" name="contractor_name" required>
+          </div>
+          <div class="col-md-6">
+            <label for="contractor_id" class="form-label">Nit del Contratista:</label>
+            <input type="text" class="form-control" id="contractor_id" name="contractor_id" required>
+          </div>
+          <div class="col-md-6">
+            <label for="legal_representative_contractor" class="form-label">Nombre representante legal Contratista:</label>
+            <input type="text" class="form-control" id="legal_representative_contractor" name="legal_representative_contractor" required>
+          </div>
+          <div class="col-md-6">
+            <label for="legal_representative_contractor_id" class="form-label">Numero ID representante legal Contratista:</label>
+            <input type="text" class="form-control" id="legal_representative_contractor_id" name="legal_representative_contractor_id" required>
+          </div>
+          <div class="col-md-6">
+            <label for="contractor_address" class="form-label">Dirección de Contratista:</label>
+            <input type="text" class="form-control" id="contractor_address" name="contractor_address" required>
+          </div>
+          <div class="col-md-6">
+            <label for="contractor_phone" class="form-label">Telefono Contratista:</label>
+            <input type="text" class="form-control" id="contractor_phone" name="contractor_phone" required>
+          </div>
+          <div class="col-md-6">
+            <label for="contractor_email" class="form-label">Correo electronico del Contratista:</label>
+            <input type="text" class="form-control" id="contractor_email" name="contractor_email" required>
+          </div>
+
+        <h4 class="form-section-title">Condiciones del Contrato</h4>
+        <div class="row g-3">
+          <div class="col-md-6">
+            <label for="contract_object" class="form-label">Objeto del Contrato:</label>
+            <input type="text" class="form-control" id="contract_object" name="contract_object" required>
+          </div>
+           <div class="col-md-6">
+            <label for="project_name" class="form-label">Nombre del Proyecto o area de trabajo:</label>
+            <input type="text" class="form-control" id="project_name" name="project_name" required>
+          </div>
+          <div class="col-md-6">
+            <label for="project_city" class="form-label">Ciudad de ejecuciòn Proyecto:</label>
+            <input type="text" class="form-control" id="project_city" name="project_city" required>
+          </div>
+          <div class="col-md-6">
+            <label for="contract_time" class="form-label">Duración del Contrato:</label>
+            <input type="text" class="form-control" id="contract_time" name="contract_time" required>
+          </div>
+          <div class="col-md-6">
+            <label for="start_date" class="form-label">Fecha Inicio:</label>
+            <input type="date" class="form-control" id="start_date" name="start_date" required>
+          </div>
+        </div>
+
+        <h4 class="form-section-title">Condiciones de Valor</h4>
+        <div class="row g-3">
+          <div class="col-md-6">
+            <label for="value" class="form-label">Valor del Contrato:</label>
+            <input type="text" class="form-control" id="value" name="value" placeholder="Ej: CIEN MILLONES DE PESOS ($100.000.000)" required>
+          </div>
+          <div class="col-md-6">
+            <label for="payment_frequency" class="form-label">Período de Pago:</label>
+            <select class="form-select" id="payment_frequency" name="payment_frequency" required>
+              <option value="Mensual">Mensual</option>
+              <option value="Quincenal">Quincenal</option>
+              <option value="Acta">Acta avance de obra</option>
+              <option value="Contraentrega">Contraentrega</option>
+            </select>
+          </div>
+        </div>
+
+        <h4 class="form-section-title">Polizas</h4>
+        <div class="row g-3">
+          <div class="col-md-6">
+            <label for="warranties_cum" class="form-label">Poliza cumplimiento del Contrato:</label>
+            <input type="text" class="form-control" id="warranties_cum" name="warranties_cum" required>
+          </div>
+           <div class="col-md-6">
+            <label for="warranties_ant" class="form-label">Poliza Anticipo:</label>
+            <input type="text" class="form-control" id="warranties_ant" name="warranties_ant" required>
+          </div>
+          <div class="col-md-6">
+            <label for="advance_value" class="form-label">Valor del Anticipo:</label>
+            <input type="text" class="form-control" id="advance_value" name="advance_value" required>
+          </div>
+          <div class="col-md-6">
+            <label for="warranties_amp_sal" class="form-label">Poliza amparo de salarios y prestaciones sociales:</label>
+            <input type="text" class="form-control" id="warranties_amp_sal" name="warranties_amp_sal" required>
+          </div>
+          <div class="col-md-6">
+            <label for="warranties_rce" class="form-label">Poliza de Responsabilidad Civil Extracontractual:</label>
+            <input type="text" class="form-control" id="warranties_rce" name="warranties_rce" required>
+          </div>
+          <div class="col-md-6">
+            <label for="warranties_cal" class="form-label">Poliza de Calidad:</label>
+            <input type="text" class="form-control" id="warranties_cal" name="warranties_cal" required>
+          </div>
+          <div class="col-md-6">
+            <label for="warranties_other" class="form-label">Otras Polizas:</label>
+            <input type="text" class="form-control" id="warranties_other" name="warranties_other" required>
+          </div>
+
+        <h4 class="form-section-title">Condiciones Especiales</h4>
+        <div class="row g-3">
+          <div class="col-md-6">
+            <label for="offer" class="form-label">Numero de la oferta comercial o cotizaciòn:</label>
+            <input type="text" class="form-control" id="offer" name="offer" required>
+          </div>
+          <div class="col-md-6">
+            <label for="special_observations" class="form-label">Observaciones especiales:</label>
+            <input type="text" class="form-control" id="special_observations" name="special_observations" required>
+          </div>
+        </div>
+        
+        <div class="d-grid gap-2 mt-5">
+          <button type="submit" class="btn btn-primary btn-lg">Generar Contrato PDF</button>
+        </div>
+
+      </form>
+    </div>
+    <div class="card-footer text-center">
+      <a href="/" class="btn btn-outline-secondary">Volver al Inicio</a>
+    </div>
+  </div>
+</div>
+
+<!-- Bootstrap JS Bundle -->
+<script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/js/bootstrap.bundle.min.js"></script>
+</body>
+</html>

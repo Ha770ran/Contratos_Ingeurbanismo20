@@ -1,0 +1,109 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+  <title>INGETECH - Contratos Civiles</title>
+
+  <!-- Bootstrap 5 CDN -->
+  <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/css/bootstrap.min.css" rel="stylesheet">
+  
+  <style>
+    body {
+      background-color: #e3f2fd;
+      font-family: Arial, sans-serif;
+      margin: 0;
+      padding: 0;
+    }
+    .form-container {
+      background-color: #ffffff;
+      max-width: 800px;
+      margin: 40px auto;
+      padding: 30px;
+      border-radius: 10px;
+      box-shadow: 0 0 10px rgba(0,0,0,0.1);
+    }
+    h1 {
+      text-align: center;
+      color: #0d47a1;
+      margin-top: 20px;
+    }
+    label {
+      color: #0d47a1;
+      font-weight: bold;
+    }
+    /* Logo fijo inferior derecho */
+    .fixed-logo {
+      position: fixed;
+      right: 16px;
+      bottom: 16px;
+      width: 120px;
+      opacity: 0.9;
+      z-index: 1050;
+    }
+  </style>
+</head>
+<body>
+
+<!-- NAVBAR -->
+<nav class="navbar navbar-expand-lg navbar-dark bg-primary">
+  <div class="container-fluid">
+    <a class="navbar-brand" href="#">INGETECH</a>
+    <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navbarNavDropdown">
+      <span class="navbar-toggler-icon"></span>
+    </button>
+    
+    <div class="collapse navbar-collapse" id="navbarNavDropdown">
+      <ul class="navbar-nav ms-auto">
+        <!-- MENÚ DESPLEGABLE DE CONTRATOS -->
+        <li class="nav-item dropdown">
+          <a class="nav-link dropdown-toggle" href="#" id="contratosDropdown" role="button" data-bs-toggle="dropdown">
+            Contratos Civiles
+          </a>
+          <ul class="dropdown-menu dropdown-menu-end">
+            <li><a class="dropdown-item" href="/contrato/obra">Contrato de Obra Civil</a></li>
+            <li><a class="dropdown-item" href="/contrato/suministro_instalacion">Contrato de Suministro e Instalación</a></li>
+            <li><a class="dropdown-item" href="/contrato/prestacion">Contrato Prestación de Servicios</a></li>
+            <li><a class="dropdown-item" href="/contrato/compraventa">Contrato Compraventa Bien Mueble</a></li>
+            <li><a class="dropdown-item" href="/contrato/arriendo_local">Contrato Arriendo Local Comercial</a></li>
+            <li><a class="dropdown-item" href="/contrato/orden_servicio">Contrato Orden de Servicio</a></li>
+            <li><a class="dropdown-item" href="/contrato/otrosi">Otrosi</a></li>
+          </ul>
+        </li>
+        <!-- ENLACE A TABLA DE CONTRATOS -->
+        <li class="nav-item">
+          <a class="nav-link" href='/tabla_contratos'>Lista de Contratos</a>
+        </li>
+        
+      </ul>
+    </div>
+  </div>
+</nav>
+
+<!-- FORMULARIO -->
+<h1>CONTRATACION   INGEURBANISMO
+<div class="form-container">
+  <form action="/create" method="post">
+    <!-- Aquí puedes dejar tus 30 inputs actuales sin cambios -->
+    <!-- EJEMPLO DE UNO -->
+    <div class="mb-3">
+      <label for="contract_number" class="form-label">Número de Contrato:</label>
+      <input type="text" class="form-control" id="contract_number" name="contract_number" required>
+    </div>
+
+    <!-- Aquí pegas todos tus inputs existentes en ese mismo formato (ya los tienes listos) -->
+
+    <!-- BOTÓN -->
+    <button type="submit" class="btn btn-primary w-100">CREAR CONTRATO</button>
+  </form>
+</div>
+
+<!-- Logo fijo inferior derecho -->
+<img class="fixed-logo" src="{{ url_for('static', filename='logo_ingeurbanismo.jpg') }}" alt="Logo Ingeurbanismo">
+
+<!-- Bootstrap JS -->
+<script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/js/bootstrap.bundle.min.js"></script>
+
+</body>
+</html>
+

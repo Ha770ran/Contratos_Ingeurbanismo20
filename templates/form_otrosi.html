@@ -1,0 +1,145 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Crear Otrosí</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+    <style>
+        .form-container {
+            max-width: 800px;
+            margin: 0 auto;
+            padding: 20px;
+            background-color: #f9f9f9;
+            border-radius: 8px;
+            box-shadow: 0 2px 10px rgba(0,0,0,0.1);
+        }
+        .form-group {
+            margin-bottom: 15px;
+        }
+        label {
+            display: block;
+            margin-bottom: 5px;
+            font-weight: bold;
+            color: #333;
+        }
+        input[type="text"], input[type="date"], select, textarea {
+            width: 100%;
+            padding: 8px;
+            border: 1px solid #ddd;
+            border-radius: 4px;
+            font-size: 14px;
+        }
+        textarea {
+            height: 100px;
+            resize: vertical;
+        }
+        .btn {
+            background-color: #4CAF50;
+            color: white;
+            padding: 12px 24px;
+            border: none;
+            border-radius: 4px;
+            cursor: pointer;
+            font-size: 16px;
+            margin-top: 20px;
+        }
+        .btn:hover {
+            background-color: #45a049;
+        }
+        .contract-info {
+            background-color: #e8f4fd;
+            padding: 15px;
+            border-radius: 4px;
+            margin: 15px 0;
+            border-left: 4px solid #2196F3;
+        }
+        .hidden {
+            display: none;
+        }
+    </style>
+</head>
+<body>
+    <div class="form-container">
+        <h1>Crear Otrosí</h1>
+        
+        <form action="/create_otrosi" method="post">
+            <!-- Selección de contrato -->
+            <div class="form-group">
+                <label for="contrato_select">Selecciona el contrato al que se le hará el Otrosí:</label>
+                <select id="contrato_select" name="contract_number" onchange="fillFields()" required>
+                    <option value="">-- Selecciona un contrato --</option>
+                    {% for contrato in contratos %}
+                        <option value="{{ contrato.contract_number }}">
+                            {{ contrato.contract_number }} - {{ contrato.employer_name }} ({{ contrato.tipo_contrato }})
+                        </option>
+                    {% endfor %}
+                </select>
+            </div>
+
+            <!-- Información del contrato seleccionado (se llena automáticamente) -->
+            <div id="contract_info" class="contract-info hidden">
+                <h3>Información del Contrato Original:</h3>
+                <p><strong>Contratante:</strong> <span id="info_employer_name"></span></p>
+                <p><strong>Contratista:</strong> <span id="info_contractor_name"></span></p>
+                <p><strong>Tipo:</strong> <span id="info_tipo_contrato"></span></p>
+                <p><strong>Fecha:</strong> <span id="info_contract_date"></span></p>
+            </div>
+
+            <!-- Campos específicos del Otrosí -->
+            <h2>Datos del Otrosí</h2>
+            
+            <div class="form-group">
+                <label for="contract_object">Objeto del Otrosí:</label>
+                <textarea id="contract_object" name="contract_object" required placeholder="Describe el objeto específico del Otrosí..."></textarea>
+            </div>
+
+            <div class="form-group">
+                <label for="value">Valor del Otrosí:</label>
+                <input type="text" id="value" name="value" required placeholder="Ej: Cinco Millones de Pesos M/CTE ($5.000.000)">
+            </div>
+
+            <div class="form-group">
+                <label for="contract_time">Duración del Otrosí:</label>
+                <input type="text" id="contract_time" name="contract_time" required placeholder="Ej: Treinta (30) días calendario">
+            </div>
+
+            <div class="form-group">
+                <label for="special_observations">Observaciones Especiales del Otrosí:</label>
+                <textarea id="special_observations" name="special_observations" placeholder="Observaciones adicionales del Otrosí..."></textarea>
+            </div>
+
+            <button type="submit" class="btn">Generar Otrosí</button>
+        </form>
+    </div>
+
+    <script>
+        // Datos de los contratos disponibles
+        const contratos = {{ contratos|tojson }};
+        
+        function fillFields() {
+            const select = document.getElementById('contrato_select');
+            const contractInfo = document.getElementById('contract_info');
+            
+            if (select.value) {
+                // Buscar el contrato seleccionado
+                const selectedContract = contratos.find(c => c.contract_number == select.value);
+                
+                if (selectedContract) {
+                    // Mostrar información del contrato
+                    document.getElementById('info_employer_name').textContent = selectedContract.employer_name || 'No especificado';
+                    document.getElementById('info_contractor_name').textContent = selectedContract.contractor_name || 'No especificado';
+                    document.getElementById('info_tipo_contrato').textContent = selectedContract.tipo_contrato || 'No especificado';
+                    document.getElementById('info_contract_date').textContent = selectedContract.contract_date || 'No especificado';
+                    
+                    // Mostrar la sección de información
+                    contractInfo.classList.remove('hidden');
+                }
+            } else {
+                // Ocultar la información si no hay contrato seleccionado
+                contractInfo.classList.add('hidden');
+            }
+        }
+    </script>
+</body>
+</html>
