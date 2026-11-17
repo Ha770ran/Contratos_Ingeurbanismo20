@@ -1,0 +1,224 @@
+<!-- templates/form_acta_inicio.html -->
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+  <title>Formulario: Acta de Inicio</title>
+  <!-- Bootstrap 5 + Bootstrap Icons (CDN) -->
+  <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/css/bootstrap.min.css" rel="stylesheet">
+  <link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css" rel="stylesheet">
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+
+<!-- BARRA SUPERIOR EJECUTIVA -->
+<header class="exec-topbar">
+  <a class="brand" href="/"><i class="bi bi-buildings-fill"></i> INGEURBANISMO</a>
+  <nav class="topbar-links">
+    <a href="/"><i class="bi bi-grid-1x2"></i> Dashboard</a>
+    <a href="/tabla_contratos"><i class="bi bi-table"></i> Lista de Contratos</a>
+  </nav>
+</header>
+
+<div class="form-page">
+
+  <!-- ENCABEZADO DEL FORMULARIO -->
+  <div class="form-hero">
+    <span class="hero-ico"><i class="bi bi-flag"></i></span>
+    <div>
+      <h1>Acta de Inicio</h1>
+      <p>Seleccione un contrato existente para cargar sus datos, complete la información del acta y genere el documento en PDF.</p>
+    </div>
+  </div>
+
+  <form action="/create_acta_inicio" method="post" class="exec-form">
+
+    <!-- SECCIÓN: SELECCIÓN DE CONTRATO -->
+    <section class="form-section">
+      <div class="form-section-head">
+        <span class="section-num"><i class="bi bi-collection"></i></span>
+        <h2>Contrato Seleccionado</h2>
+      </div>
+      <div class="row g-3">
+        <div class="col-md-12">
+          <label for="contract_number" class="form-label">Seleccione el contrato:</label>
+          <select class="form-select" id="contract_number" name="contract_number" onchange="fillFields()" required>
+            <option value="">-- Selecciona un contrato --</option>
+            {% for contrato in contratos %}
+              <option value="{{ contrato.contract_number }}">
+                {{ contrato.contract_number }} - {{ contrato.employer_name }} ({{ contrato.tipo_contrato }})
+              </option>
+            {% endfor %}
+          </select>
+        </div>
+      </div>
+    </section>
+
+    <!-- SECCIÓN: PARTES E INTERVENTORÍA -->
+    <section class="form-section">
+      <div class="form-section-head">
+        <span class="section-num"><i class="bi bi-people"></i></span>
+        <h2>Partes e Interventoría</h2>
+      </div>
+      <div class="row g-3">
+        <div class="col-md-6">
+          <label for="employer_name" class="form-label">Contratante:</label>
+          <input type="text" class="form-control" id="employer_name" name="employer_name" required>
+        </div>
+        <div class="col-md-6">
+          <label for="contractor_name" class="form-label">Contratista:</label>
+          <input type="text" class="form-control" id="contractor_name" name="contractor_name" required>
+        </div>
+        <div class="col-md-12">
+          <label for="interventoria" class="form-label">Interventoría:</label>
+          <input type="text" class="form-control" id="interventoria" name="interventoria" placeholder="Nombre de la interventoría (o 'No aplica')">
+        </div>
+      </div>
+    </section>
+
+    <!-- SECCIÓN: OBJETO Y VALOR -->
+    <section class="form-section">
+      <div class="form-section-head">
+        <span class="section-num"><i class="bi bi-file-text"></i></span>
+        <h2>Objeto y Valor Total</h2>
+      </div>
+      <div class="row g-3">
+        <div class="col-md-12">
+          <label for="contract_object" class="form-label">Objeto del Contrato:</label>
+          <textarea class="form-control" id="contract_object" name="contract_object" rows="2" required></textarea>
+        </div>
+        <div class="col-md-6">
+          <label for="value" class="form-label">Valor Total en COP (solo números, incluido IVA):</label>
+          <input type="number" min="0" step="1" class="form-control" id="value" name="value" placeholder="Ej: 250000000" required>
+          <small class="text-muted">Se convertirá automáticamente a letras en el documento.</small>
+        </div>
+      </div>
+    </section>
+
+    <!-- SECCIÓN: VIGENCIA -->
+    <section class="form-section">
+      <div class="form-section-head">
+        <span class="section-num"><i class="bi bi-calendar-range"></i></span>
+        <h2>Vigencia del Contrato (según el Acta)</h2>
+      </div>
+      <div class="row g-3">
+        <div class="col-md-6">
+          <label for="fecha_iniciacion" class="form-label">Fecha de Iniciación:</label>
+          <input type="date" class="form-control" id="fecha_iniciacion" name="fecha_iniciacion" required>
+          <small class="text-muted">Esta fecha se tomará como punto de partida de la vigencia del contrato.</small>
+        </div>
+        <div class="col-md-6">
+          <label for="fecha_terminacion" class="form-label">Fecha de Terminación:</label>
+          <input type="date" class="form-control" id="fecha_terminacion" name="fecha_terminacion" required>
+        </div>
+      </div>
+    </section>
+
+    <!-- SECCIÓN: LOCALIZACIÓN -->
+    <section class="form-section">
+      <div class="form-section-head">
+        <span class="section-num"><i class="bi bi-geo-alt"></i></span>
+        <h2>Localización</h2>
+      </div>
+      <div class="row g-3">
+        <div class="col-md-6">
+          <label for="project_city" class="form-label">Ciudad:</label>
+          <input type="text" class="form-control" id="project_city" name="project_city" required>
+        </div>
+        <div class="col-md-6">
+          <label for="project_name" class="form-label">Proyecto:</label>
+          <input type="text" class="form-control" id="project_name" name="project_name" required>
+        </div>
+      </div>
+    </section>
+
+    <!-- SECCIÓN: DATOS DE FIRMA -->
+    <section class="form-section">
+      <div class="form-section-head">
+        <span class="section-num"><i class="bi bi-pen"></i></span>
+        <h2>Datos de Firma</h2>
+      </div>
+      <div class="row g-3">
+        <div class="col-md-6">
+          <label for="director_obra" class="form-label">Nombre del Director de Obra:</label>
+          <input type="text" class="form-control" id="director_obra" name="director_obra" required>
+        </div>
+        <div class="col-md-6">
+          <label for="director_cc" class="form-label">C.C. del Director de Obra:</label>
+          <input type="text" class="form-control" id="director_cc" name="director_cc" required>
+        </div>
+        <div class="col-md-6">
+          <label for="sociedad_constructora" class="form-label">Sociedad Constructora:</label>
+          <input type="text" class="form-control" id="sociedad_constructora" name="sociedad_constructora" required>
+        </div>
+        <div class="col-md-6">
+          <label for="signature_date" class="form-label">Fecha de firma del documento:</label>
+          <input type="date" class="form-control" id="signature_date" name="signature_date" required>
+        </div>
+      </div>
+    </section>
+
+    <!-- BARRA DE ACCIONES -->
+    <div class="form-actions">
+      <a href="/" class="btn-ghost"><i class="bi bi-arrow-left"></i> Volver al Menú</a>
+      <button type="submit" class="btn-generate"><i class="bi bi-file-earmark-pdf"></i> Generar Acta de Inicio PDF</button>
+    </div>
+
+  </form>
+</div>
+
+<!-- Logo fijo inferior derecho -->
+<img class="fixed-logo" src="{{ url_for('static', filename='logo_ingeurbanismo.jpg') }}" alt="Logo Ingeurbanismo">
+
+<!-- Bootstrap JS Bundle -->
+<script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/js/bootstrap.bundle.min.js"></script>
+
+<script>
+  // Datos de los contratos disponibles (inyectados por el servidor).
+  const contratos = {{ contratos|tojson }};
+
+  // Normaliza una fecha almacenada ('2025-06-01 00:00:00' -> '2025-06-01') para <input type="date">.
+  function isoDate(val) {
+    if (!val) return '';
+    const m = String(val).match(/(\d{4}-\d{2}-\d{2})/);
+    return m ? m[1] : '';
+  }
+
+  // Extrae el número plano de un monto guardado ('$ 250.000.000 (DOSCIENTOS...)' -> '250000000').
+  // Toma la secuencia de dígitos más larga, ignorando separadores de miles.
+  function montoANumero(val) {
+    let mejor = '';
+    const cands = String(val || '').match(/\d[\d.,]*/g) || [];
+    for (const cand of cands) {
+      const d = cand.replace(/[^0-9]/g, '');
+      if (d.length > mejor.length) mejor = d;
+    }
+    return mejor;
+  }
+
+  function setVal(id, value) {
+    const el = document.getElementById(id);
+    if (el) el.value = value != null ? value : '';
+  }
+
+  function fillFields() {
+    const select = document.getElementById('contract_number');
+    if (!select.value) return;
+    const c = contratos.find(x => String(x.contract_number) == String(select.value));
+    if (!c) return;
+
+    setVal('employer_name', c.employer_name);
+    setVal('contractor_name', c.contractor_name);
+    setVal('contract_object', c.contract_object);
+    setVal('value', montoANumero(c.value));
+    setVal('fecha_iniciacion', isoDate(c.start_date));
+    setVal('fecha_terminacion', isoDate(c.end_date));
+    setVal('project_city', c.project_city);
+    setVal('project_name', c.project_name);
+    // Sugerencias razonables para los datos de firma (editables).
+    setVal('sociedad_constructora', c.employer_name);
+  }
+</script>
+</body>
+</html>

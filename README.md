@@ -1,4 +1,4 @@
-# Contract_OC_Automation7
+# Contratos_Ingeurbanismo20
 
 Aplicación web en Flask para automatizar la creación de contratos y órdenes de servicio en PDF a partir de formularios web y registrar los datos en Excel.
 
@@ -27,7 +27,7 @@ Paquetes principales (también en `requirements.txt`):
 ## Instalación (Windows/PowerShell)
 1) Ubicarse en la carpeta raíz del proyecto:
 ```powershell
-cd "C:\Users\hebii\OneDrive\Desktop\Proyectos\contract_oc_automation7"
+cd "C:\Users\hebii\Desktop\Contratos_Ingeurbanismo20"
 ```
 
 2) Crear y activar entorno virtual:
@@ -69,7 +69,7 @@ Abrir `http://127.0.0.1:5000` en el navegador.
 
 ## Estructura del proyecto (resumen)
 ```
-contract_oc_automation7/
+Contratos_Ingeurbanismo20/
   app.py                    # Rutas Flask y lógica principal
   templates/                # HTML (Jinja2)
   static/                   # CSS, imágenes (logo)
@@ -89,9 +89,9 @@ contract_oc_automation7/
 ```powershell
 git init
 git add .
-git commit -m "Inicializa Contract_OC_Automation7"
+git commit -m "Inicializa Contratos_Ingeurbanismo20"
 git branch -M main
-git remote add origin https://github.com/tu-usuario/Contract_OC_Automation7.git
+git remote add origin https://github.com/tu-usuario/Contratos_Ingeurbanismo20.git
 git push -u origin main
 ```
 

@@ -1,102 +1,132 @@
+<!-- templates/index.html -->
 <!DOCTYPE html>
 <html lang="es">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
-  <title>INGETECH - Contratos Civiles</title>
+  <title>INGEURBANISMO · Centro de Contratación</title>
 
-  <!-- Bootstrap 5 CDN -->
+  <!-- Bootstrap 5 + Bootstrap Icons (CDN) -->
   <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/css/bootstrap.min.css" rel="stylesheet">
-  
-  <style>
-    body {
-      background-color: #e3f2fd;
-      font-family: Arial, sans-serif;
-      margin: 0;
-      padding: 0;
-    }
-    .form-container {
-      background-color: #ffffff;
-      max-width: 800px;
-      margin: 40px auto;
-      padding: 30px;
-      border-radius: 10px;
-      box-shadow: 0 0 10px rgba(0,0,0,0.1);
-    }
-    h1 {
-      text-align: center;
-      color: #0d47a1;
-      margin-top: 20px;
-    }
-    label {
-      color: #0d47a1;
-      font-weight: bold;
-    }
-    /* Logo fijo inferior derecho */
-    .fixed-logo {
-      position: fixed;
-      right: 16px;
-      bottom: 16px;
-      width: 120px;
-      opacity: 0.9;
-      z-index: 1050;
-    }
-  </style>
+  <link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css" rel="stylesheet">
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
 </head>
 <body>
 
-<!-- NAVBAR -->
-<nav class="navbar navbar-expand-lg navbar-dark bg-primary">
-  <div class="container-fluid">
-    <a class="navbar-brand" href="#">INGETECH</a>
-    <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navbarNavDropdown">
-      <span class="navbar-toggler-icon"></span>
-    </button>
-    
-    <div class="collapse navbar-collapse" id="navbarNavDropdown">
-      <ul class="navbar-nav ms-auto">
-        <!-- MENÚ DESPLEGABLE DE CONTRATOS -->
-        <li class="nav-item dropdown">
-          <a class="nav-link dropdown-toggle" href="#" id="contratosDropdown" role="button" data-bs-toggle="dropdown">
-            Contratos Civiles
-          </a>
-          <ul class="dropdown-menu dropdown-menu-end">
-            <li><a class="dropdown-item" href="/contrato/obra">Contrato de Obra Civil</a></li>
-            <li><a class="dropdown-item" href="/contrato/suministro_instalacion">Contrato de Suministro e Instalación</a></li>
-            <li><a class="dropdown-item" href="/contrato/prestacion">Contrato Prestación de Servicios</a></li>
-            <li><a class="dropdown-item" href="/contrato/compraventa">Contrato Compraventa Bien Mueble</a></li>
-            <li><a class="dropdown-item" href="/contrato/arriendo_local">Contrato Arriendo Local Comercial</a></li>
-            <li><a class="dropdown-item" href="/contrato/orden_servicio">Contrato Orden de Servicio</a></li>
-            <li><a class="dropdown-item" href="/contrato/otrosi">Otrosi</a></li>
-          </ul>
-        </li>
-        <!-- ENLACE A TABLA DE CONTRATOS -->
-        <li class="nav-item">
-          <a class="nav-link" href='/tabla_contratos'>Lista de Contratos</a>
-        </li>
-        
-      </ul>
-    </div>
+<!-- BARRA SUPERIOR EJECUTIVA -->
+<header class="exec-topbar">
+  <a class="brand" href="/">
+    <i class="bi bi-buildings-fill"></i> INGEURBANISMO
+  </a>
+  <nav class="topbar-links">
+    <a href="/"><i class="bi bi-grid-1x2"></i> Dashboard</a>
+    <a href="/tabla_contratos"><i class="bi bi-table"></i> Lista de Contratos</a>
+  </nav>
+</header>
+
+<main class="dash-wrap">
+
+  <!-- BANNER DE BIENVENIDA -->
+  <section class="exec-banner">
+    <span class="eyebrow"><i class="bi bi-shield-lock"></i> Plataforma corporativa de contratación</span>
+    <h1>Centro de Generación de Contratos</h1>
+    <p>Genere documentos legales profesionales en PDF y registre automáticamente cada operación. Seleccione a continuación el tipo de documento que desea elaborar.</p>
+    <span class="status-pill"><span class="status-dot"></span> Sistema operativo · Todos los servicios activos</span>
+  </section>
+
+  <!-- CUADRÍCULA DE TARJETAS EJECUTIVAS -->
+  <p class="section-eyebrow">Documentos disponibles</p>
+  <div class="dash-grid">
+
+    <a href="/contrato/obra" class="dash-card">
+      <span class="card-ico"><i class="bi bi-bricks"></i></span>
+      <h3>Contrato de Obra Civil</h3>
+      <p>Ejecución de obras civiles con cláusulas completas, pólizas y firmas.</p>
+      <span class="card-cta">Generar <i class="bi bi-arrow-right"></i></span>
+    </a>
+
+    <a href="/contrato/construccion" class="dash-card">
+      <span class="card-ico"><i class="bi bi-hammer"></i></span>
+      <h3>Contrato de Construcción</h3>
+      <p>Construcción por área (m²), licencias, cuotas y valor por metro cuadrado.</p>
+      <span class="card-cta">Generar <i class="bi bi-arrow-right"></i></span>
+    </a>
+
+    <a href="/contrato/suministro_instalacion" class="dash-card">
+      <span class="card-ico"><i class="bi bi-box-seam"></i></span>
+      <h3>Suministro e Instalación</h3>
+      <p>Suministro de bienes con instalación, garantías y condiciones de entrega.</p>
+      <span class="card-cta">Generar <i class="bi bi-arrow-right"></i></span>
+    </a>
+
+    <a href="/contrato/prestacion" class="dash-card">
+      <span class="card-ico"><i class="bi bi-briefcase"></i></span>
+      <h3>Prestación de Servicios</h3>
+      <p>Servicios profesionales independientes con marco legal colombiano.</p>
+      <span class="card-cta">Generar <i class="bi bi-arrow-right"></i></span>
+    </a>
+
+    <a href="/contrato/orden_servicio" class="dash-card">
+      <span class="card-ico"><i class="bi bi-clipboard-check"></i></span>
+      <h3>Orden de Servicio</h3>
+      <p>Orden ágil de prestación de servicios con datos de las partes y valor.</p>
+      <span class="card-cta">Generar <i class="bi bi-arrow-right"></i></span>
+    </a>
+
+    <a href="/contrato/otrosi" class="dash-card">
+      <span class="card-ico"><i class="bi bi-file-earmark-plus"></i></span>
+      <h3>Otrosí</h3>
+      <p>Modificación de un contrato existente: objeto, valor, duración y notas.</p>
+      <span class="card-cta">Modificar <i class="bi bi-arrow-right"></i></span>
+    </a>
+
+    <a href="/contrato/acta_inicio" class="dash-card">
+      <span class="card-ico"><i class="bi bi-flag"></i></span>
+      <h3>Acta de inicio</h3>
+      <p>Formaliza el inicio de un contrato existente y ancla su vigencia a la fecha de iniciación.</p>
+      <span class="card-cta">Generar <i class="bi bi-arrow-right"></i></span>
+    </a>
+
+    <a href="/contrato/suspension" class="dash-card">
+      <span class="card-ico"><i class="bi bi-pause-circle"></i></span>
+      <h3>Suspensión de Contrato</h3>
+      <p>Suspende temporalmente un contrato existente y registra las fechas y el motivo.</p>
+      <span class="card-cta">Generar <i class="bi bi-arrow-right"></i></span>
+    </a>
+
+    <a href="/acta_reinicio" class="dash-card">
+      <span class="card-ico"><i class="bi bi-play-circle"></i></span>
+      <h3>Acta de Reinicio</h3>
+      <p>Reinicia un contrato previamente suspendido, en Word editable, y actualiza fechas y estado.</p>
+      <span class="card-cta">Generar <i class="bi bi-arrow-right"></i></span>
+    </a>
+
+    <a href="/terminacion_contrato" class="dash-card">
+      <span class="card-ico"><i class="bi bi-x-octagon"></i></span>
+      <h3>Terminación de Contrato</h3>
+      <p>Termina un contrato existente (por incumplimiento, plazo u otro motivo) en Word editable y lo deja finalizado.</p>
+      <span class="card-cta">Generar <i class="bi bi-arrow-right"></i></span>
+    </a>
+
+    <a href="/contrato/acta_liquidacion" class="dash-card">
+      <span class="card-ico"><i class="bi bi-file-earmark-check"></i></span>
+      <h3>Acta de Liquidación</h3>
+      <p>Liquida bilateralmente un contrato existente, registra el balance y deja el contrato en estado "Liquidado".</p>
+      <span class="card-cta">Generar <i class="bi bi-arrow-right"></i></span>
+    </a>
+
+    <!-- Tarjeta ancha: lista de contratos -->
+    <a href="/tabla_contratos" class="dash-card card-wide">
+      <span class="card-ico"><i class="bi bi-collection"></i></span>
+      <div class="card-body-inline">
+        <h3>Lista de Contratos Registrados</h3>
+        <p>Consulte, busque y revise todos los contratos guardados en el sistema.</p>
+      </div>
+      <span class="card-cta">Ver registro <i class="bi bi-arrow-right"></i></span>
+    </a>
+
   </div>
-</nav>
-
-<!-- FORMULARIO -->
-<h1>CONTRATACION   INGEURBANISMO
-<div class="form-container">
-  <form action="/create" method="post">
-    <!-- Aquí puedes dejar tus 30 inputs actuales sin cambios -->
-    <!-- EJEMPLO DE UNO -->
-    <div class="mb-3">
-      <label for="contract_number" class="form-label">Número de Contrato:</label>
-      <input type="text" class="form-control" id="contract_number" name="contract_number" required>
-    </div>
-
-    <!-- Aquí pegas todos tus inputs existentes en ese mismo formato (ya los tienes listos) -->
-
-    <!-- BOTÓN -->
-    <button type="submit" class="btn btn-primary w-100">CREAR CONTRATO</button>
-  </form>
-</div>
+</main>
 
 <!-- Logo fijo inferior derecho -->
 <img class="fixed-logo" src="{{ url_for('static', filename='logo_ingeurbanismo.jpg') }}" alt="Logo Ingeurbanismo">
@@ -104,6 +134,124 @@
 <!-- Bootstrap JS -->
 <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/js/bootstrap.bundle.min.js"></script>
 
+<!-- ============================================================
+     WIDGET FLOTANTE: ALERTA VENCIMIENTO CONTRATOS (encapsulado 'avc-')
+     ============================================================ -->
+<style>
+  #avc-fab {
+    position: fixed; right: 20px; bottom: 140px; z-index: 1050;
+    display: inline-flex; align-items: center; gap: .5rem;
+    padding: .6rem .95rem; border: none; border-radius: 999px;
+    font-family: var(--font-sans, "Segoe UI", sans-serif);
+    font-size: .9rem; font-weight: 600; cursor: pointer;
+    box-shadow: 0 8px 22px rgba(0,0,0,.22); transition: transform .2s ease, box-shadow .2s ease;
+  }
+  #avc-fab:hover { transform: translateY(-3px); box-shadow: 0 12px 28px rgba(0,0,0,.28); }
+  #avc-fab.avc-warn { background: #ffc107; color: #3a2e00; }
+  #avc-fab.avc-ok   { background: #e4e8ec; color: #5a6b7a; }
+  #avc-fab .avc-badge {
+    min-width: 22px; height: 22px; padding: 0 6px; border-radius: 999px;
+    display: inline-flex; align-items: center; justify-content: center;
+    font-size: .8rem; font-weight: 700; background: #b4231a; color: #fff;
+  }
+  #avc-fab.avc-ok .avc-badge { background: #8a97a3; }
+
+  #avc-overlay {
+    position: fixed; inset: 0; z-index: 1060; display: none;
+    background: rgba(8, 20, 33, .55); backdrop-filter: blur(2px);
+    align-items: center; justify-content: center; padding: 16px;
+  }
+  #avc-overlay.avc-show { display: flex; }
+  .avc-modal {
+    background: #fff; width: 100%; max-width: 760px; max-height: 85vh; overflow: hidden;
+    border-radius: 14px; box-shadow: 0 24px 60px rgba(0,0,0,.35);
+    display: flex; flex-direction: column; font-family: var(--font-sans, "Segoe UI", sans-serif);
+  }
+  .avc-modal-head {
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 1rem 1.25rem; background: #0b3d63; color: #fff;
+  }
+  .avc-modal-head h3 { margin: 0; font-size: 1.1rem; display: flex; align-items: center; gap: .5rem; }
+  .avc-close {
+    background: transparent; border: none; color: #fff; font-size: 1.6rem;
+    line-height: 1; cursor: pointer; padding: 0 .25rem;
+  }
+  .avc-modal-body { padding: 1.1rem 1.25rem; overflow-y: auto; }
+  .avc-table { width: 100%; border-collapse: collapse; font-size: .9rem; color: #1c2b36; }
+  .avc-table th, .avc-table td { padding: .55rem .6rem; border-bottom: 1px solid #e6edf3; text-align: left; }
+  .avc-table thead th { background: #fff3cd; color: #6b5300; font-weight: 700; }
+  .avc-table tbody tr:hover { background: #fbfdff; }
+  .avc-dias { color: #8a6d00; font-weight: 600; font-size: .82rem; }
+  .avc-empty { color: #5a6b7a; text-align: center; padding: 1.2rem 0; }
+  .avc-modal-foot {
+    display: flex; align-items: center; justify-content: space-between; gap: .75rem; flex-wrap: wrap;
+    padding: .9rem 1.25rem; border-top: 1px solid #e6edf3; background: #f7fafc;
+  }
+  .avc-link { color: #0b3d63; font-weight: 600; text-decoration: none; display: inline-flex; align-items: center; gap: .4rem; }
+  .avc-link:hover { text-decoration: underline; }
+  .avc-btn-close {
+    background: #0b3d63; color: #fff; border: none; border-radius: 8px;
+    padding: .5rem 1.1rem; font-weight: 600; cursor: pointer;
+  }
+  .avc-btn-close:hover { background: #082a45; }
+  @media (max-width: 576px) { #avc-fab { right: 12px; bottom: 100px; font-size: .82rem; } }
+</style>
+
+<button id="avc-fab" class="{{ 'avc-warn' if alertas_vencimiento_count > 0 else 'avc-ok' }}"
+        onclick="avcOpen()" title="Contratos próximos a vencer">
+  <i class="bi {{ 'bi-bell-fill' if alertas_vencimiento_count > 0 else 'bi-bell' }}"></i>
+  {% if alertas_vencimiento_count > 0 %}
+    Alerta vencimiento contratos <span class="avc-badge">{{ alertas_vencimiento_count }}</span>
+  {% else %}
+    Sin vencimientos próximos <span class="avc-badge">0</span>
+  {% endif %}
+</button>
+
+<div id="avc-overlay" onclick="avcMaybeClose(event)">
+  <div class="avc-modal" role="dialog" aria-modal="true" aria-labelledby="avc-title">
+    <div class="avc-modal-head">
+      <h3 id="avc-title"><i class="bi bi-exclamation-triangle-fill"></i> Contratos Próximos a Vencer (≤ 10 días)</h3>
+      <button class="avc-close" onclick="avcClose()" aria-label="Cerrar">&times;</button>
+    </div>
+    <div class="avc-modal-body">
+      {% if alertas_vencimiento %}
+        <table class="avc-table">
+          <thead>
+            <tr>
+              <th>Número de Contrato</th>
+              <th>Fecha del Contrato</th>
+              <th>Nombre del Contratista</th>
+              <th>Fecha de Vencimiento</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for a in alertas_vencimiento %}
+              <tr>
+                <td>{{ a.numero }}</td>
+                <td>{{ a.fecha_contrato or '—' }}</td>
+                <td>{{ a.contratista or '—' }}</td>
+                <td>{{ a.fecha_vencimiento or '—' }}{% if a.dias != '' %} <span class="avc-dias">({{ a.dias }} día{{ 's' if a.dias != 1 else '' }})</span>{% endif %}</td>
+              </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      {% else %}
+        <p class="avc-empty"><i class="bi bi-check-circle"></i> No hay contratos próximos a vencer en los próximos 10 días.</p>
+      {% endif %}
+    </div>
+    <div class="avc-modal-foot">
+      <a href="/tabla_contratos" class="avc-link"><i class="bi bi-table"></i> Ir al Registro de contratos</a>
+      <button class="avc-btn-close" onclick="avcClose()">Cerrar</button>
+    </div>
+  </div>
+</div>
+
+<script>
+  function avcOpen()  { document.getElementById('avc-overlay').classList.add('avc-show'); }
+  function avcClose() { document.getElementById('avc-overlay').classList.remove('avc-show'); }
+  function avcMaybeClose(e) { if (e.target.id === 'avc-overlay') avcClose(); }
+  document.addEventListener('keydown', function (e) { if (e.key === 'Escape') avcClose(); });
+</script>
+
 </body>
 </html>
-

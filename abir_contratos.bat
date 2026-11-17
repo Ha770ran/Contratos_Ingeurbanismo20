@@ -1,7 +1,7 @@
 
 @echo off
-REM Cambia al directorio donde está este archivo .bat
-cd C:\Users\hebii\OneDrive\Desktop\contract_oc_automation7
+REM Cambia al directorio donde está este archivo .bat (independiente del nombre de la carpeta)
+cd /d "%~dp0"
 
 REM Si no existe el entorno virtual, lo crea
 if not exist venv (

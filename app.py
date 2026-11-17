@@ -1,19 +1,537 @@
 #app.py
 # Este es el archivo principal de la aplicación Flask para generar contratos comerciales.
 
-from flask import Flask, render_template, request, redirect
+from flask import Flask, render_template, request, redirect, jsonify, send_from_directory, url_for, send_file
 import pandas as pd
 import os
+import io
+import re
+from datetime import datetime, date
 
 # funcion de cada archivo pdf:
 
 from pdf_generators.obra_pdf import generar_pdf_obra
+from pdf_generators.construccion_pdf import generar_pdf_construccion
 from pdf_generators.suministro_pdf import generar_pdf_suministro
 from pdf_generators.prestacion_de_servicios_pdf import generar_pdf_prestacion
 from pdf_generators.orden_servicio_pdf import generar_pdf_orden_servicio
 from pdf_generators.otrosi_pdf import generar_pdf_otrosi
+from pdf_generators.acta_inicio_pdf import generar_pdf_acta_inicio
+from pdf_generators.suspension_pdf import generar_pdf_suspension
+from pdf_generators.acta_liquidacion_pdf import generar_pdf_acta_liquidacion
+from pdf_generators.numero_letras import formatear_moneda
+from pdf_generators.plantilla_obra import (
+    generar_plantilla_obra,
+    extraer_datos_obra,
+    NOMBRE_PLANTILLA as PLANTILLA_OBRA_NOMBRE,
+)
+from pdf_generators.plantilla_suministro import (
+    generar_plantilla_suministro,
+    extraer_datos_suministro,
+    NOMBRE_PLANTILLA as PLANTILLA_SUMINISTRO_NOMBRE,
+)
+from pdf_generators.plantilla_orden_servicio import (
+    generar_plantilla_orden_servicio,
+    extraer_datos_orden_servicio,
+    NOMBRE_PLANTILLA as PLANTILLA_ORDEN_NOMBRE,
+)
+from pdf_generators.plantilla_construccion import (
+    generar_plantilla_construccion,
+    extraer_datos_construccion,
+    NOMBRE_PLANTILLA as PLANTILLA_CONSTRUCCION_NOMBRE,
+)
+from pdf_generators.plantilla_prestacion import (
+    generar_plantilla_prestacion,
+    extraer_datos_prestacion,
+    NOMBRE_PLANTILLA as PLANTILLA_PRESTACION_NOMBRE,
+)
+from docx_generators.acta_reinicio_docx import (
+    generar_docx_acta_reinicio,
+    ACTAS_DIR as ACTA_REINICIO_DIR,
+)
+from docx_generators.terminacion_docx import generar_docx_terminacion
 
 app = Flask(__name__)
+
+# --- Estado del Contrato ---
+# Estados válidos (orden exacto usado en el menú desplegable de la tabla).
+CONTRACT_STATUSES = ["Activo", "Sin iniciar", "Finalizado", "Liquidado", "Suspendido"]
+# Estado por defecto asignado al registrar cualquier contrato nuevo.
+DEFAULT_CONTRACT_STATUS = "Sin iniciar"
+
+# =====================================================================
+#  SINCRONIZACIÓN CON GOOGLE SHEETS (gspread)
+# =====================================================================
+# Cada vez que se crea/actualiza un contrato o cambia su estado, además de
+# guardar en 'contracts.xlsx' se refleja el cambio en una Hoja de Cálculo en la
+# nube (compartida con juridica@ingeurbanismo.com).
+#
+# La integración es OPCIONAL y con degradación elegante: si 'gspread' no está
+# instalado o faltan las credenciales, la app sigue funcionando en local y solo
+# se omite la sincronización (se registra un aviso en consola, nunca un error 500).
+#
+# Configuración por variables de entorno (con valores por defecto):
+#   GOOGLE_SYNC_ENABLED    -> '0' para desactivar la sincronización (por defecto activa)
+#   GOOGLE_CREDENTIALS_FILE-> ruta al JSON de la cuenta de servicio (por defecto ./credentials.json)
+#   GOOGLE_SHEET_ID        -> ID de la hoja (recomendado); si se define, tiene prioridad
+#   GOOGLE_SHEET_NAME      -> nombre del documento si no se usa ID (por defecto 'Contratos Ingeurbanismo')
+#   GOOGLE_WORKSHEET       -> nombre de la pestaña/hoja (por defecto 'Contratos')
+GOOGLE_SYNC_ENABLED = os.environ.get("GOOGLE_SYNC_ENABLED", "1") != "0"
+GOOGLE_CREDENTIALS_FILE = os.environ.get(
+    "GOOGLE_CREDENTIALS_FILE", os.path.join(os.getcwd(), "credentials.json")
+)
+GOOGLE_SHEET_ID = os.environ.get("GOOGLE_SHEET_ID", "").strip()
+GOOGLE_SHEET_NAME = os.environ.get("GOOGLE_SHEET_NAME", "Contratos Ingeurbanismo").strip()
+GOOGLE_WORKSHEET = os.environ.get("GOOGLE_WORKSHEET", "Contratos").strip()
+
+try:  # La dependencia es opcional: si no está, la app funciona igual en local.
+    import gspread
+    from google.oauth2.service_account import Credentials as _GoogleCredentials
+    _GSPREAD_AVAILABLE = True
+except Exception:  # ImportError u otros
+    gspread = None
+    _GoogleCredentials = None
+    _GSPREAD_AVAILABLE = False
+
+# Orden EXACTO de columnas que espera Google Apps Script.
+#   A: Número de Contrato   B: Contratante           C: Contratista
+#   D: Objeto del Contrato  E: Estado del Contrato   F: Proyecto / Obra
+#   G: (reservada, vacía)   H: Fecha de Finalización
+# 'None' representa una columna reservada que se envía vacía para preservar
+# las POSICIONES (que la Fecha de Finalización caiga en la columna H).
+SHEETS_COLUMN_KEYS = [
+    "contract_number",   # A
+    "employer_name",     # B
+    "contractor_name",   # C
+    "contract_object",   # D
+    "contract_status",   # E
+    "project_name",      # F
+    None,                # G (reservada)
+    "end_date",          # H
+    "acta_liquidacion",  # I (fecha de emisión del Acta de Liquidación)
+]
+SHEETS_HEADER = [
+    "Número de Contrato",   # A
+    "Contratante",          # B
+    "Contratista",          # C
+    "Objeto del Contrato",  # D
+    "Estado del Contrato",  # E
+    "Proyecto / Obra",      # F
+    "",                     # G (reservada)
+    "Fecha de Finalización",# H
+    "Acta de Liquidación",  # I
+]
+
+# Ámbitos (scopes) mínimos para leer/escribir la hoja.
+_GOOGLE_SCOPES = [
+    "https://www.googleapis.com/auth/spreadsheets",
+    "https://www.googleapis.com/auth/drive",
+]
+
+
+def _fila_para_sheets(rec):
+    """Convierte un registro (dict de una fila del Excel) en la fila de 8 celdas
+    (A..H) que espera Google Apps Script, respetando posiciones y columna G vacía."""
+    fila = []
+    for key in SHEETS_COLUMN_KEYS:
+        if key is None:            # columna reservada -> celda vacía
+            fila.append("")
+            continue
+        val = rec.get(key, "")
+        try:
+            if pd.isna(val):
+                val = ""
+        except (TypeError, ValueError):
+            pass
+        if key in ("end_date", "acta_liquidacion") and val not in ("", None):
+            # Normaliza a 'YYYY-MM-DD' aunque venga como Timestamp o texto.
+            val = _fecha_iso(val) or str(val)
+        fila.append("" if val is None else str(val))
+    return fila
+
+
+def _abrir_worksheet():
+    """Devuelve la pestaña (worksheet) de Google Sheets lista para escribir, o
+    None si la sincronización está desactivada, falta 'gspread' o faltan las
+    credenciales. Nunca lanza excepción hacia el llamador."""
+    if not (GOOGLE_SYNC_ENABLED and _GSPREAD_AVAILABLE):
+        return None
+    if not os.path.exists(GOOGLE_CREDENTIALS_FILE):
+        return None
+    creds = _GoogleCredentials.from_service_account_file(
+        GOOGLE_CREDENTIALS_FILE, scopes=_GOOGLE_SCOPES
+    )
+    client = gspread.authorize(creds)
+    # Preferir el ID (estable) sobre el nombre del documento.
+    sh = client.open_by_key(GOOGLE_SHEET_ID) if GOOGLE_SHEET_ID else client.open(GOOGLE_SHEET_NAME)
+    try:
+        ws = sh.worksheet(GOOGLE_WORKSHEET)
+    except gspread.exceptions.WorksheetNotFound:
+        ws = sh.add_worksheet(title=GOOGLE_WORKSHEET, rows=200, cols=len(SHEETS_HEADER))
+    return ws
+
+
+def sincronizar_google_sheets():
+    """Vuelca TODO el contenido de 'contracts.xlsx' a la Hoja de Cálculo en la
+    nube, en el orden de columnas exigido por Google Apps Script (A..H).
+
+    Estrategia de reescritura completa: es idempotente y mantiene la hoja
+    perfectamente alineada tras crear, editar o cambiar el estado de un contrato.
+    Silenciosa ante cualquier fallo (red, credenciales, cuota) para no interrumpir
+    el guardado local; solo imprime un aviso.
+
+    Devuelve True si sincronizó, False si se omitió/falló.
+    """
+    try:
+        ws = _abrir_worksheet()
+        if ws is None:
+            return False
+        df = pd.read_excel("contracts.xlsx").fillna("")
+        filas = [SHEETS_HEADER]
+        for rec in df.to_dict(orient="records"):
+            filas.append(_fila_para_sheets(rec))
+        ws.clear()
+        # 'update' escribe desde A1; value_input_option RAW evita reinterpretaciones.
+        ws.update(filas, value_input_option="RAW")
+        return True
+    except Exception as e:
+        print(f"[Google Sheets] Sincronización omitida ({type(e).__name__}): {e}")
+        return False
+
+# --- Carpeta y nomenclatura de los PDF generados ---
+PDF_DIR = os.path.join(os.getcwd(), "pdfs")
+# Prefijo del archivo PDF según el 'tipo_contrato' guardado (debe coincidir con
+# la convención usada por cada generador en pdf_generators/*.py).
+PDF_PREFIX_BY_TIPO = {
+    "Obra Civil": "Contrato_Obra_",
+    "Construcción": "Contrato_Construccion_",
+    "Suministro e Instalación": "Contrato_Suministro_",
+    "Prestación de Servicios": "Contrato_Prestacion_Servicios_",
+    "Orden de Servicio": "Orden_Servicio_",
+}
+
+
+def _pdf_filename_para(tipo_contrato, contract_number):
+    """Devuelve el nombre de archivo PDF esperado para una fila, o None si no aplica.
+
+    Reconstruye el nombre según la convención de cada generador
+    ('<Prefijo><contract_number>.pdf'), normalizando números tipo 8.0 -> '8'.
+    """
+    prefijo = PDF_PREFIX_BY_TIPO.get(str(tipo_contrato).strip())
+    if not prefijo:
+        return None
+    num = _normalizar_numero(contract_number)
+    if not num:
+        return None
+    return f"{prefijo}{num}.pdf"
+
+
+# --- Edición de contratos: mapeos y utilidades ---
+# tipo_contrato -> plantilla del formulario a renderizar en modo edición.
+EDIT_FORM_BY_TIPO = {
+    "Obra Civil": "form_obra.html",
+    "Construcción": "form_construccion.html",
+    "Suministro e Instalación": "form_suministro.html",
+    "Prestación de Servicios": "form_prestacion.html",
+    "Orden de Servicio": "form_orden_servicio.html",
+}
+
+# tipo_contrato -> función generadora del PDF (para regenerar al actualizar).
+GEN_BY_TIPO = {
+    "Obra Civil": generar_pdf_obra,
+    "Construcción": generar_pdf_construccion,
+    "Suministro e Instalación": generar_pdf_suministro,
+    "Prestación de Servicios": generar_pdf_prestacion,
+    "Orden de Servicio": generar_pdf_orden_servicio,
+}
+
+# Campos monetarios que cada tipo guarda formateados en el Excel (mismos que en los /create_*).
+MONEY_FIELDS_BY_TIPO = {
+    "Obra Civil": ["value", "advance_value"],
+    "Construcción": ["value", "value_per_m2", "advance_value", "monthly_payment"],
+    "Suministro e Instalación": ["value", "advance_value"],
+    "Prestación de Servicios": ["value", "advance_value"],
+    "Orden de Servicio": ["value"],
+}
+
+# Campos de fecha (para normalizar a 'YYYY-MM-DD' en los <input type="date">).
+DATE_FIELDS = {"contract_date", "start_date", "end_date", "license_date", "signature_date"}
+# Campos numéricos/monetarios (para des-formatear a número plano en los <input type="number">).
+NUMERIC_FIELDS = {"value", "advance_value", "value_per_m2", "monthly_payment"}
+
+
+def _normalizar_numero(valor):
+    """Normaliza un contract_number para nombres/URLs: 8.0 -> '8', descarta vacío/nan."""
+    num = valor
+    if isinstance(num, float) and num.is_integer():
+        num = int(num)
+    num = str(num).strip()
+    if not num or num.lower() == "nan":
+        return ""
+    return num
+
+
+def _fecha_iso(valor):
+    """Devuelve una fecha en formato 'YYYY-MM-DD' apta para <input type="date">."""
+    if isinstance(valor, (pd.Timestamp, datetime, date)):
+        return valor.strftime("%Y-%m-%d")
+    s = str(valor).strip()
+    m = re.match(r"(\d{4}-\d{2}-\d{2})", s)  # "2024-06-01 00:00:00" -> "2024-06-01"
+    return m.group(1) if m else s
+
+
+def _clase_fila_semaforo(contract_status, end_date_value, hoy=None):
+    """Devuelve la clase CSS de semaforización de una fila según el estado y la fecha de fin.
+
+    Jerarquía de reglas (de mayor a menor prioridad):
+      1. Estado 'Suspendido' (sin importar mayúsculas/espacios) -> 'fila-suspendida' (azul).
+      2. No suspendido y YA vencido (hoy >= fecha de finalización)  -> 'fila-vencida' (rojo).
+      3. No suspendido y faltan entre 1 y 10 días para el fin      -> 'fila-por-vencer' (ámbar).
+      4. En cualquier otro caso (o sin fecha válida)               -> '' (normal, sin relleno).
+
+    Los contratos ya cerrados ('Finalizado'/'Liquidado') no generan alerta de vencimiento.
+    """
+    hoy = hoy or date.today()
+    estado = str(contract_status or "").strip().lower()
+    if estado == "suspendido":
+        return "fila-suspendida"
+    if estado in ("finalizado", "liquidado"):
+        return ""  # contratos cerrados: sin alerta de vencimiento
+    m = re.match(r"(\d{4})-(\d{2})-(\d{2})", str(_fecha_iso(end_date_value)))
+    if not m:
+        return ""  # sin fecha de finalización interpretable
+    try:
+        fin = date(int(m.group(1)), int(m.group(2)), int(m.group(3)))
+    except ValueError:
+        return ""
+    dias_restantes = (fin - hoy).days
+    if dias_restantes <= 0:
+        return "fila-vencida"
+    if 1 <= dias_restantes <= 10:
+        return "fila-por-vencer"
+    return ""
+
+
+def _monto_a_numero(valor):
+    """Extrae el número plano de un monto guardado, para pre-llenar <input type="number">.
+
+    Soporta los distintos formatos históricos del Excel:
+      - "$ 250.000.000 (DOSCIENTOS ... M/CTE)"  -> "250000000"
+      - "OCHENTA Y CUATRO MILLONES ... ($840.000.000)" -> "840000000"
+      - "50000000" -> "50000000"
+    Toma la secuencia de dígitos más larga (ignorando los separadores de miles).
+    Si el monto está escrito solo en letras (sin cifra), devuelve "".
+    """
+    mejor = ""
+    for cand in re.findall(r"\d[\d.,]*", str(valor)):
+        d = re.sub(r"[^0-9]", "", cand)
+        if len(d) > len(mejor):
+            mejor = d
+    return mejor
+
+
+def _row_para_edicion(row):
+    """Convierte una fila del Excel en un dict apto para pre-llenar el formulario."""
+    datos = {}
+    for k, v in row.items():
+        if pd.isna(v):
+            datos[k] = ""
+        elif k in DATE_FIELDS:
+            datos[k] = _fecha_iso(v)
+        elif k in NUMERIC_FIELDS:
+            datos[k] = _monto_a_numero(v)
+        else:
+            datos[k] = str(v)
+    return datos
+
+# --- Traducción VISUAL de columnas (solo para la interfaz web) ---
+# IMPORTANTE: este mapeo NO altera las claves internas ni las columnas del
+# Excel; únicamente traduce las etiquetas mostradas en la tabla/ficha web.
+# Las claves aquí son los nombres internos reales (los del Excel/formularios).
+COLUMN_LABELS = {
+    "contract_number": "Número de Contrato",
+    "contract_date": "Fecha de Contrato",
+    "employer_name": "Nombre del Contratante",
+    "employer_nit": "NIT del Contratante",
+    "legal_representative": "Representante Legal Contratante",
+    "legal_representative_id": "C.C. Rep. Legal Contratante",
+    "employer_address": "Dirección del Contratante",
+    "employer_email": "Correo del Contratante",
+    "contractor_name": "Nombre del Contratista",
+    "contractor_id": "NIT / C.C. del Contratista",
+    "legal_representative_contractor": "Representante Legal Contratista",
+    "legal_representative_contractor_id": "C.C. Rep. Legal Contratista",
+    "contractor_address": "Dirección del Contratista",
+    "contractor_phone": "Teléfono del Contratista",
+    "contractor_email": "Correo del Contratista",
+    "contract_object": "Objeto del Contrato",
+    "project_name": "Nombre del Proyecto / Obra",
+    "project_city": "Ciudad del Proyecto",
+    "value": "Valor del Contrato",
+    "payment_frequency": "Forma de Pago",
+    "contract_time": "Duración del Contrato",
+    "start_date": "Fecha de Inicio",
+    "end_date": "Fecha de Finalización",
+    "warranties_cum": "Póliza de Cumplimiento",
+    "warranties_ant": "Póliza Buen Manejo del Anticipo",
+    "warranties_amp_sal": "Póliza Salarios y Prestaciones",
+    "warranties_rce": "Póliza Resp. Civil Extracontractual",
+    "warranties_cal": "Póliza de Calidad",
+    "warranties_other": "Otras Garantías",
+    "advance_value": "Valor del Anticipo",
+    "offer": "Oferta / Propuesta",
+    "special_observations": "Observaciones Especiales",
+    "tipo_contrato": "Tipo de Contrato",
+    "signature_date": "Fecha de Firma",
+    "objeto_otrosi": "Objeto del Otrosí",
+    "valor_otrosi": "Valor del Otrosí",
+    "adiciona_valor_otrosi": "¿Adiciona Valor? (Otrosí)",
+    "duracion_otrosi": "Duración del Otrosí",
+    "observaciones_otrosi": "Observaciones del Otrosí",
+    "parcelacion": "Parcelación",
+    "lote": "Lote",
+    "area_m2": "Área (m²)",
+    "license_resolution": "Resolución de Licencia",
+    "license_date": "Fecha de Licencia",
+    "license_authority": "Autoridad de Licencia",
+    "value_per_m2": "Valor por m²",
+    "monthly_payment": "Canon Mensual",
+    "num_installments": "Número de Cuotas",
+    "signing_city": "Ciudad de Firma",
+    "contract_status": "Estado del contrato",
+    "acta_inicio_date": "Fecha de Acta de Inicio",
+    "suspension_inicio": "Fecha Inicio Suspensión",
+    "suspension_fin": "Fecha Fin Suspensión",
+    "valor_ejecutado": "Valor Ejecutado a la Fecha",
+    "porcentaje_avance": "% de Avance de Obra",
+    "motivo_suspension": "Motivo de la Suspensión",
+    "acta_liquidacion": "Acta de Liquidación",
+    "fecha_suspension": "Fecha Suspensión",
+    "fecha_reinicio": "Fecha Reinicio",
+    "fecha_terminacion": "Fecha Terminación",
+    "motivo_terminacion": "Motivo de Terminación",
+}
+
+# Prefijo del PDF del Acta de Inicio (debe coincidir con el generador acta_inicio_pdf.py).
+ACTA_PDF_PREFIX = "Acta_Inicio_"
+
+
+def _acta_filename_para(contract_number):
+    """Devuelve el nombre de archivo PDF esperado del Acta de Inicio de una fila, o None."""
+    num = _normalizar_numero(contract_number)
+    if not num:
+        return None
+    return f"{ACTA_PDF_PREFIX}{num}.pdf"
+
+
+# Prefijo del PDF del Acta de Suspensión (debe coincidir con suspension_pdf.py).
+SUSPENSION_PDF_PREFIX = "Suspensión_contrato_"
+
+
+def _suspension_filename_para(contract_number):
+    """Devuelve el nombre de archivo PDF esperado del Acta de Suspensión de una fila, o None."""
+    num = _normalizar_numero(contract_number)
+    if not num:
+        return None
+    return f"{SUSPENSION_PDF_PREFIX}{num}.pdf"
+
+
+# Prefijo del PDF del Acta de Liquidación (debe coincidir con acta_liquidacion_pdf.py).
+ACTA_LIQ_PDF_PREFIX = "Acta_Liquidacion_"
+
+
+def _acta_liq_filename_para(contract_number):
+    """Devuelve el nombre de archivo PDF esperado del Acta de Liquidación de una fila, o None."""
+    num = _normalizar_numero(contract_number)
+    if not num:
+        return None
+    return f"{ACTA_LIQ_PDF_PREFIX}{num}.pdf"
+
+
+# Columnas crudas del historial de Otrosíes (legadas y numeradas) que se consolidan en
+# una sola columna 'Otrosíes' en la tabla web, por lo que se OCULTAN del listado dinámico.
+_OTROSI_COL_RE = re.compile(r"^(objeto|valor|duracion|observaciones|adiciona_valor|fecha)_otrosi(_\d+)?$")
+
+
+def _otrosi_filename_para(contract_number, n):
+    """Nombre del PDF de un Otrosí numerado: 'Otrosi_<numero>_<n>.pdf' (o None si no aplica)."""
+    num = _normalizar_numero(contract_number)
+    if not num:
+        return None
+    return f"Otrosi_{num}_{n}.pdf"
+
+
+def _otrosi_nums_en_fila(rec):
+    """Devuelve la lista ordenada de números de Otrosí presentes (con valor) en una fila."""
+    nums = []
+    for k, v in rec.items():
+        m = re.match(r"^objeto_otrosi_(\d+)$", str(k))
+        if m and str(v).strip().lower() not in ("", "nan", "none"):
+            nums.append(int(m.group(1)))
+    return sorted(nums)
+
+
+def _reordenar_columnas_fechas(df, ref="contract_time", nuevas=("start_date", "end_date", "acta_inicio_date")):
+    """Ubica las columnas indicadas en 'nuevas' inmediatamente después de la columna 'ref'.
+
+    Garantiza que las columnas existan (creándolas vacías si es necesario) y devuelve
+    el DataFrame con el nuevo orden de columnas, preservando el resto del esquema.
+    """
+    for col in nuevas:
+        if col not in df.columns:
+            df[col] = ""
+    cols = [c for c in df.columns if c not in nuevas]
+    if ref in cols:
+        idx = cols.index(ref) + 1
+        for i, col in enumerate(nuevas):
+            cols.insert(idx + i, col)
+    else:
+        cols.extend(nuevas)
+    return df[cols]
+
+
+@app.context_processor
+def inject_alertas_vencimiento():
+    """Pone a disposición de TODAS las plantillas la lista de contratos próximos a vencer.
+
+    Reutiliza la misma regla de negocio del semáforo ('fila-por-vencer': activo, no
+    suspendido/finalizado/liquidado y con 1..10 días para la fecha de finalización).
+    Lee 'contracts.xlsx' de forma segura; ante cualquier fallo o fecha irregular devuelve
+    una lista vacía para no romper el renderizado de ninguna página.
+    """
+    alertas = []
+    excel_file = "contracts.xlsx"
+    try:
+        if os.path.exists(excel_file):
+            df = pd.read_excel(excel_file).fillna("")
+            hoy = date.today()
+            for rec in df.to_dict(orient="records"):
+                if _clase_fila_semaforo(rec.get("contract_status", ""), rec.get("end_date", "")) != "fila-por-vencer":
+                    continue
+                # Días restantes (la regla ya garantiza una fecha válida 1..10).
+                dias = ""
+                m = re.match(r"(\d{4})-(\d{2})-(\d{2})", str(_fecha_iso(rec.get("end_date", ""))))
+                if m:
+                    try:
+                        dias = (date(int(m.group(1)), int(m.group(2)), int(m.group(3))) - hoy).days
+                    except ValueError:
+                        dias = ""
+                # Fecha del contrato: 'contract_date' o, si no existe, 'signature_date' (prestación).
+                fecha_contrato = _fecha_iso(rec.get("contract_date", "")) or _fecha_iso(rec.get("signature_date", ""))
+                alertas.append({
+                    "numero": _normalizar_numero(rec.get("contract_number", "")),
+                    "fecha_contrato": fecha_contrato,
+                    "contratista": str(rec.get("contractor_name", "") or ""),
+                    "fecha_vencimiento": _fecha_iso(rec.get("end_date", "")),
+                    "dias": dias,
+                })
+            # Ordena por urgencia (menos días primero).
+            alertas.sort(key=lambda a: a["dias"] if isinstance(a["dias"], int) else 999)
+    except Exception as e:
+        print(f"[Alerta vencimiento] No se pudo calcular el listado: {e}")
+        alertas = []
+    return {"alertas_vencimiento": alertas, "alertas_vencimiento_count": len(alertas)}
+
 
 @app.route("/")
 def index():
@@ -24,17 +542,441 @@ def index():
 def contrato_obra_form(): # Renombrado para claridad (form)
     return render_template("form_obra.html")
 
+# --- PRE-LLENADO AUTOMÁTICO DESDE PLANTILLA WORD (solo Obra Civil) ---
+
+@app.route("/descargar_plantilla_obra")
+def descargar_plantilla_obra():
+    """Genera y descarga la plantilla Word 'Solicitud_Contrato_Obra_Civil.docx'.
+
+    El documento se construye en memoria a partir de la lista de campos oficial
+    (pdf_generators/plantilla_obra.py), de modo que SIEMPRE refleja los campos
+    exactos que exige el formulario de Obra Civil.
+    """
+    try:
+        buffer = io.BytesIO()
+        generar_plantilla_obra(buffer)
+        buffer.seek(0)
+        return send_file(
+            buffer,
+            as_attachment=True,
+            download_name=PLANTILLA_OBRA_NOMBRE,
+            mimetype="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        )
+    except ImportError:
+        return (
+            "No se pudo generar la plantilla: falta la librería 'python-docx' "
+            "(pip install -r requirements.txt).",
+            500,
+        )
+    except Exception as e:
+        return f"No se pudo generar la plantilla de Word: {e}", 500
+
+
+@app.route("/cargar_word_obra", methods=["POST"])
+def cargar_word_obra():
+    """Lee un .docx diligenciado y RE-RENDERIZA el formulario de Obra Civil pre-llenado.
+
+    IMPORTANTE: este endpoint NO guarda nada en 'contracts.xlsx' ni genera el PDF.
+    Solo extrae los datos del Word y los devuelve al formulario para que el usuario
+    los revise, corrija si hace falta y luego pulse "Generar Contrato PDF".
+    """
+    archivo = request.files.get("archivo_word")
+    if archivo is None or not archivo.filename:
+        return render_template(
+            "form_obra.html",
+            prefill_msg="No se seleccionó ningún archivo. Elija un documento .docx y vuelva a intentarlo.",
+            prefill_cat="warning",
+        )
+    if not archivo.filename.lower().endswith(".docx"):
+        return render_template(
+            "form_obra.html",
+            prefill_msg="El archivo debe tener formato Word (.docx). Descargue la plantilla y vuelva a intentarlo.",
+            prefill_cat="warning",
+        )
+
+    try:
+        datos = extraer_datos_obra(archivo.stream)
+    except ImportError:
+        return render_template(
+            "form_obra.html",
+            prefill_msg="No se pudo leer el Word: falta la librería 'python-docx' (pip install -r requirements.txt).",
+            prefill_cat="danger",
+        )
+    except Exception as e:
+        return render_template(
+            "form_obra.html",
+            prefill_msg=f"No se pudo leer el archivo de Word. Verifique que use la plantilla oficial. Detalle: {e}",
+            prefill_cat="danger",
+        )
+
+    if not datos:
+        return render_template(
+            "form_obra.html",
+            prefill_msg="No se encontraron datos diligenciados en el documento. "
+                        "Asegúrese de llenar la columna derecha de la tabla sin alterar la izquierda.",
+            prefill_cat="warning",
+        )
+
+    return render_template(
+        "form_obra.html",
+        datos=datos,
+        prefill_msg=f"Se cargaron {len(datos)} campos desde el Word. "
+                    "Revise y corrija lo necesario; nada se ha guardado todavía. "
+                    "Pulse \"Generar Contrato PDF\" para registrar el contrato.",
+        prefill_cat="success",
+    )
+
+@app.route("/contrato/construccion")
+def contrato_construccion_form():
+    return render_template("form_construccion.html")
+
+# --- PRE-LLENADO AUTOMÁTICO DESDE PLANTILLA WORD (solo Construcción) ---
+
+@app.route("/descargar_plantilla_construccion")
+def descargar_plantilla_construccion():
+    """Genera y descarga la plantilla Word 'Solicitud_Contrato_Construccion.docx'.
+
+    El documento se construye en memoria a partir de la lista de campos oficial
+    (pdf_generators/plantilla_construccion.py), de modo que SIEMPRE refleja los
+    campos exactos que exige el formulario de Construcción.
+    """
+    try:
+        buffer = io.BytesIO()
+        generar_plantilla_construccion(buffer)
+        buffer.seek(0)
+        return send_file(
+            buffer,
+            as_attachment=True,
+            download_name=PLANTILLA_CONSTRUCCION_NOMBRE,
+            mimetype="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        )
+    except ImportError:
+        return (
+            "No se pudo generar la plantilla: falta la librería 'python-docx' "
+            "(pip install -r requirements.txt).",
+            500,
+        )
+    except Exception as e:
+        return f"No se pudo generar la plantilla de Word: {e}", 500
+
+
+@app.route("/cargar_word_construccion", methods=["POST"])
+def cargar_word_construccion():
+    """Lee un .docx diligenciado y RE-RENDERIZA el formulario de Construcción pre-llenado.
+
+    IMPORTANTE: este endpoint NO guarda nada en 'contracts.xlsx' ni genera el PDF.
+    Solo extrae los datos del Word y los devuelve al formulario para que el usuario
+    los revise, corrija si hace falta y luego pulse "Generar Contrato PDF".
+    """
+    archivo = request.files.get("archivo_word")
+    if archivo is None or not archivo.filename:
+        return render_template(
+            "form_construccion.html",
+            prefill_msg="No se seleccionó ningún archivo. Elija un documento .docx y vuelva a intentarlo.",
+            prefill_cat="warning",
+        )
+    if not archivo.filename.lower().endswith(".docx"):
+        return render_template(
+            "form_construccion.html",
+            prefill_msg="El archivo debe tener formato Word (.docx). Descargue la plantilla y vuelva a intentarlo.",
+            prefill_cat="warning",
+        )
+
+    try:
+        datos = extraer_datos_construccion(archivo.stream)
+    except ImportError:
+        return render_template(
+            "form_construccion.html",
+            prefill_msg="No se pudo leer el Word: falta la librería 'python-docx' (pip install -r requirements.txt).",
+            prefill_cat="danger",
+        )
+    except Exception as e:
+        return render_template(
+            "form_construccion.html",
+            prefill_msg=f"No se pudo leer el archivo de Word. Verifique que use la plantilla oficial. Detalle: {e}",
+            prefill_cat="danger",
+        )
+
+    if not datos:
+        return render_template(
+            "form_construccion.html",
+            prefill_msg="No se encontraron datos diligenciados en el documento. "
+                        "Asegúrese de llenar la columna derecha de la tabla sin alterar la izquierda.",
+            prefill_cat="warning",
+        )
+
+    return render_template(
+        "form_construccion.html",
+        datos=datos,
+        prefill_msg=f"Se cargaron {len(datos)} campos desde el Word. "
+                    "Revise y corrija lo necesario; nada se ha guardado todavía. "
+                    "Pulse \"Generar Contrato PDF\" para registrar el contrato.",
+        prefill_cat="success",
+    )
+
 @app.route("/contrato/suministro_instalacion")
 def contrato_suministro_form(): # Renombrado para claridad (form)
     return render_template("form_suministro.html")
+
+# --- PRE-LLENADO AUTOMÁTICO DESDE PLANTILLA WORD (solo Suministro e Instalación) ---
+
+@app.route("/descargar_plantilla_suministro")
+def descargar_plantilla_suministro():
+    """Genera y descarga la plantilla Word 'Solicitud_Contrato_Suministro_Instalacion.docx'.
+
+    El documento se construye en memoria a partir de la lista de campos oficial
+    (pdf_generators/plantilla_suministro.py), de modo que SIEMPRE refleja los campos
+    exactos que exige el formulario de Suministro e Instalación.
+    """
+    try:
+        buffer = io.BytesIO()
+        generar_plantilla_suministro(buffer)
+        buffer.seek(0)
+        return send_file(
+            buffer,
+            as_attachment=True,
+            download_name=PLANTILLA_SUMINISTRO_NOMBRE,
+            mimetype="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        )
+    except ImportError:
+        return (
+            "No se pudo generar la plantilla: falta la librería 'python-docx' "
+            "(pip install -r requirements.txt).",
+            500,
+        )
+    except Exception as e:
+        return f"No se pudo generar la plantilla de Word: {e}", 500
+
+
+@app.route("/cargar_word_suministro", methods=["POST"])
+def cargar_word_suministro():
+    """Lee un .docx diligenciado y RE-RENDERIZA el formulario de Suministro pre-llenado.
+
+    IMPORTANTE: este endpoint NO guarda nada en 'contracts.xlsx' ni genera el PDF.
+    Solo extrae los datos del Word y los devuelve al formulario para que el usuario
+    los revise, corrija si hace falta y luego pulse "Generar Contrato PDF".
+    """
+    archivo = request.files.get("archivo_word")
+    if archivo is None or not archivo.filename:
+        return render_template(
+            "form_suministro.html",
+            prefill_msg="No se seleccionó ningún archivo. Elija un documento .docx y vuelva a intentarlo.",
+            prefill_cat="warning",
+        )
+    if not archivo.filename.lower().endswith(".docx"):
+        return render_template(
+            "form_suministro.html",
+            prefill_msg="El archivo debe tener formato Word (.docx). Descargue la plantilla y vuelva a intentarlo.",
+            prefill_cat="warning",
+        )
+
+    try:
+        datos = extraer_datos_suministro(archivo.stream)
+    except ImportError:
+        return render_template(
+            "form_suministro.html",
+            prefill_msg="No se pudo leer el Word: falta la librería 'python-docx' (pip install -r requirements.txt).",
+            prefill_cat="danger",
+        )
+    except Exception as e:
+        return render_template(
+            "form_suministro.html",
+            prefill_msg=f"No se pudo leer el archivo de Word. Verifique que use la plantilla oficial. Detalle: {e}",
+            prefill_cat="danger",
+        )
+
+    if not datos:
+        return render_template(
+            "form_suministro.html",
+            prefill_msg="No se encontraron datos diligenciados en el documento. "
+                        "Asegúrese de llenar la columna derecha de la tabla sin alterar la izquierda.",
+            prefill_cat="warning",
+        )
+
+    return render_template(
+        "form_suministro.html",
+        datos=datos,
+        prefill_msg=f"Se cargaron {len(datos)} campos desde el Word. "
+                    "Revise y corrija lo necesario; nada se ha guardado todavía. "
+                    "Pulse \"Generar Contrato PDF\" para registrar el contrato.",
+        prefill_cat="success",
+    )
 
 @app.route("/contrato/prestacion") # NUEVA RUTA PARA MOSTRAR FORMULARIO DE PRESTACIÓN
 def contrato_prestacion_form():
     return render_template("form_prestacion.html")
 
+# --- PRE-LLENADO AUTOMÁTICO DESDE PLANTILLA WORD (solo Prestación de Servicios) ---
+
+@app.route("/descargar_plantilla_prestacion")
+def descargar_plantilla_prestacion():
+    """Genera y descarga la plantilla Word 'Solicitud_Contrato_Prestacion_Servicios.docx'.
+
+    El documento se construye en memoria a partir de la lista de campos oficial
+    (pdf_generators/plantilla_prestacion.py), de modo que SIEMPRE refleja los campos
+    exactos que exige el formulario de Prestación de Servicios.
+    """
+    try:
+        buffer = io.BytesIO()
+        generar_plantilla_prestacion(buffer)
+        buffer.seek(0)
+        return send_file(
+            buffer,
+            as_attachment=True,
+            download_name=PLANTILLA_PRESTACION_NOMBRE,
+            mimetype="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        )
+    except ImportError:
+        return (
+            "No se pudo generar la plantilla: falta la librería 'python-docx' "
+            "(pip install -r requirements.txt).",
+            500,
+        )
+    except Exception as e:
+        return f"No se pudo generar la plantilla de Word: {e}", 500
+
+
+@app.route("/cargar_word_prestacion", methods=["POST"])
+def cargar_word_prestacion():
+    """Lee un .docx diligenciado y RE-RENDERIZA el formulario de Prestación pre-llenado.
+
+    IMPORTANTE: este endpoint NO guarda nada en 'contracts.xlsx' ni genera el PDF.
+    Solo extrae los datos del Word y los devuelve al formulario para que el usuario
+    los revise, corrija si hace falta y luego pulse "Generar Contrato PDF".
+    """
+    archivo = request.files.get("archivo_word")
+    if archivo is None or not archivo.filename:
+        return render_template(
+            "form_prestacion.html",
+            prefill_msg="No se seleccionó ningún archivo. Elija un documento .docx y vuelva a intentarlo.",
+            prefill_cat="warning",
+        )
+    if not archivo.filename.lower().endswith(".docx"):
+        return render_template(
+            "form_prestacion.html",
+            prefill_msg="El archivo debe tener formato Word (.docx). Descargue la plantilla y vuelva a intentarlo.",
+            prefill_cat="warning",
+        )
+
+    try:
+        datos = extraer_datos_prestacion(archivo.stream)
+    except ImportError:
+        return render_template(
+            "form_prestacion.html",
+            prefill_msg="No se pudo leer el Word: falta la librería 'python-docx' (pip install -r requirements.txt).",
+            prefill_cat="danger",
+        )
+    except Exception as e:
+        return render_template(
+            "form_prestacion.html",
+            prefill_msg=f"No se pudo leer el archivo de Word. Verifique que use la plantilla oficial. Detalle: {e}",
+            prefill_cat="danger",
+        )
+
+    if not datos:
+        return render_template(
+            "form_prestacion.html",
+            prefill_msg="No se encontraron datos diligenciados en el documento. "
+                        "Asegúrese de llenar la columna derecha de la tabla sin alterar la izquierda.",
+            prefill_cat="warning",
+        )
+
+    return render_template(
+        "form_prestacion.html",
+        datos=datos,
+        prefill_msg=f"Se cargaron {len(datos)} campos desde el Word. "
+                    "Revise y corrija lo necesario; nada se ha guardado todavía. "
+                    "Pulse \"Generar Contrato PDF\" para registrar el contrato.",
+        prefill_cat="success",
+    )
+
 @app.route("/contrato/orden_servicio")
-def contrato_orden_servicio_form():    
+def contrato_orden_servicio_form():
     return render_template("form_orden_servicio.html")
+
+# --- PRE-LLENADO AUTOMÁTICO DESDE PLANTILLA WORD (solo Orden de Servicio) ---
+
+@app.route("/descargar_plantilla_orden_servicio")
+def descargar_plantilla_orden_servicio():
+    """Genera y descarga la plantilla Word 'Solicitud_Orden_Servicio.docx'.
+
+    El documento se construye en memoria a partir de la lista de campos oficial
+    (pdf_generators/plantilla_orden_servicio.py), de modo que SIEMPRE refleja los
+    campos exactos que exige el formulario de Orden de Servicio.
+    """
+    try:
+        buffer = io.BytesIO()
+        generar_plantilla_orden_servicio(buffer)
+        buffer.seek(0)
+        return send_file(
+            buffer,
+            as_attachment=True,
+            download_name=PLANTILLA_ORDEN_NOMBRE,
+            mimetype="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        )
+    except ImportError:
+        return (
+            "No se pudo generar la plantilla: falta la librería 'python-docx' "
+            "(pip install -r requirements.txt).",
+            500,
+        )
+    except Exception as e:
+        return f"No se pudo generar la plantilla de Word: {e}", 500
+
+
+@app.route("/cargar_word_orden_servicio", methods=["POST"])
+def cargar_word_orden_servicio():
+    """Lee un .docx diligenciado y RE-RENDERIZA el formulario de Orden de Servicio pre-llenado.
+
+    IMPORTANTE: este endpoint NO guarda nada en 'contracts.xlsx' ni genera el PDF.
+    Solo extrae los datos del Word y los devuelve al formulario para que el usuario
+    los revise, corrija si hace falta y luego pulse "Generar Orden de Servicio PDF".
+    """
+    archivo = request.files.get("archivo_word")
+    if archivo is None or not archivo.filename:
+        return render_template(
+            "form_orden_servicio.html",
+            prefill_msg="No se seleccionó ningún archivo. Elija un documento .docx y vuelva a intentarlo.",
+            prefill_cat="warning",
+        )
+    if not archivo.filename.lower().endswith(".docx"):
+        return render_template(
+            "form_orden_servicio.html",
+            prefill_msg="El archivo debe tener formato Word (.docx). Descargue la plantilla y vuelva a intentarlo.",
+            prefill_cat="warning",
+        )
+
+    try:
+        datos = extraer_datos_orden_servicio(archivo.stream)
+    except ImportError:
+        return render_template(
+            "form_orden_servicio.html",
+            prefill_msg="No se pudo leer el Word: falta la librería 'python-docx' (pip install -r requirements.txt).",
+            prefill_cat="danger",
+        )
+    except Exception as e:
+        return render_template(
+            "form_orden_servicio.html",
+            prefill_msg=f"No se pudo leer el archivo de Word. Verifique que use la plantilla oficial. Detalle: {e}",
+            prefill_cat="danger",
+        )
+
+    if not datos:
+        return render_template(
+            "form_orden_servicio.html",
+            prefill_msg="No se encontraron datos diligenciados en el documento. "
+                        "Asegúrese de llenar la columna derecha de la tabla sin alterar la izquierda.",
+            prefill_cat="warning",
+        )
+
+    return render_template(
+        "form_orden_servicio.html",
+        datos=datos,
+        prefill_msg=f"Se cargaron {len(datos)} campos desde el Word. "
+                    "Revise y corrija lo necesario; nada se ha guardado todavía. "
+                    "Pulse \"Generar Orden de Servicio PDF\" para registrar el documento.",
+        prefill_cat="success",
+    )
 
 @app.route("/contrato/otrosi")
 def otrosi_form():
@@ -50,6 +992,48 @@ def otrosi_form():
     # Renderiza el formulario y pasa la lista de contratos
     return render_template("form_otrosi.html", contratos=contratos)
 
+@app.route("/contrato/acta_inicio")
+def acta_inicio_form():
+    """Muestra el formulario del Acta de Inicio con la lista de contratos existentes
+    para seleccionar uno y cargar sus datos automáticamente."""
+    excel_file = "contracts.xlsx"
+    contratos = []
+    if os.path.exists(excel_file):
+        try:
+            df = pd.read_excel(excel_file).fillna("")
+            contratos = df.to_dict(orient="records")
+        except Exception:
+            contratos = []
+    return render_template("form_acta_inicio.html", contratos=contratos)
+
+@app.route("/contrato/suspension")
+def suspension_form():
+    """Muestra el formulario del Acta de Suspensión con la lista de contratos existentes
+    para seleccionar uno y autocompletar sus datos."""
+    excel_file = "contracts.xlsx"
+    contratos = []
+    if os.path.exists(excel_file):
+        try:
+            df = pd.read_excel(excel_file).fillna("")
+            contratos = df.to_dict(orient="records")
+        except Exception:
+            contratos = []
+    return render_template("form_suspension.html", contratos=contratos)
+
+@app.route("/contrato/acta_liquidacion")
+def acta_liquidacion_form():
+    """Muestra el formulario del Acta de Liquidación Bilateral con la lista de contratos
+    existentes para seleccionar uno y autocompletar sus datos."""
+    excel_file = "contracts.xlsx"
+    contratos = []
+    if os.path.exists(excel_file):
+        try:
+            df = pd.read_excel(excel_file).fillna("")
+            contratos = df.to_dict(orient="records")
+        except Exception:
+            contratos = []
+    return render_template("form_acta_liquidacion.html", contratos=contratos)
+
 # --- RUTA PARA LISTAR LOS CONTRATOS GENERADOS ---
 
 @app.route('/tabla_contratos')
@@ -61,11 +1045,231 @@ def tabla_contratos():
             if df.empty:
                 return "El archivo de contratos está vacío."
             # Convertir NaT a string vacío o un placeholder si es necesario para la plantilla
-            df = df.fillna('') 
-            return render_template("tabla_contratos.html", data=df.to_dict(orient="records"))
+            df = df.fillna('')
+            # Garantiza que la columna 'Fecha de Acta de Inicio' exista y quede ubicada
+            # junto a las demás fechas, aunque el Excel provenga de una versión anterior.
+            df = _reordenar_columnas_fechas(df)
+            # Garantiza que las columnas de suspensión existan para que sus dos columnas
+            # ('Fecha Inicio/Fin Suspensión') siempre se muestren en la tabla.
+            for _col in ("suspension_inicio", "suspension_fin"):
+                if _col not in df.columns:
+                    df[_col] = ""
+            # Garantiza que la columna del Acta de Liquidación exista para que su columna
+            # (fecha de emisión + botón) siempre se muestre en la tabla.
+            if "acta_liquidacion" not in df.columns:
+                df["acta_liquidacion"] = ""
+            # Garantiza que las columnas del Acta de Reinicio existan para que siempre se
+            # muestren en la tabla ('Fecha Suspensión' y 'Fecha Reinicio').
+            for _col in ("fecha_suspension", "fecha_reinicio"):
+                if _col not in df.columns:
+                    df[_col] = ""
+            # Garantiza que las columnas de Terminación existan para que siempre se muestren
+            # en la tabla ('Fecha Terminación' y 'Motivo de Terminación').
+            for _col in ("fecha_terminacion", "motivo_terminacion"):
+                if _col not in df.columns:
+                    df[_col] = ""
+            records = df.to_dict(orient="records")
+            # Columnas crudas del historial de Otrosíes que se ocultan del listado dinámico
+            # (se muestran consolidadas en la columna 'Otrosíes').
+            hidden_cols = [c for c in df.columns if _OTROSI_COL_RE.match(str(c))]
+            # Info de acciones por fila (PDF + edición), en lista paralela a 'records'
+            # para no añadir columnas a la tabla dinámica.
+            pdf_info = []
+            for rec in records:
+                tipo = str(rec.get("tipo_contrato", "")).strip()
+                fname = _pdf_filename_para(tipo, rec.get("contract_number", ""))
+                numero = _normalizar_numero(rec.get("contract_number", ""))
+                acta_fname = _acta_filename_para(rec.get("contract_number", ""))
+                susp_fname = _suspension_filename_para(rec.get("contract_number", ""))
+                liq_fname = _acta_liq_filename_para(rec.get("contract_number", ""))
+                # Historial de Otrosíes de la fila: conteo + lista con enlace al PDF de cada uno.
+                otrosi_nums = _otrosi_nums_en_fila(rec)
+                otrosi_items = []
+                for n in otrosi_nums:
+                    ofn = _otrosi_filename_para(rec.get("contract_number", ""), n)
+                    otrosi_items.append({
+                        "num": n,
+                        "filename": ofn,
+                        "exists": bool(ofn) and os.path.exists(os.path.join(PDF_DIR, ofn)),
+                    })
+                pdf_info.append({
+                    "filename": fname,
+                    "exists": bool(fname) and os.path.exists(os.path.join(PDF_DIR, fname)),
+                    "numero": numero,
+                    "row_class": _clase_fila_semaforo(
+                        rec.get("contract_status", ""), rec.get("end_date", "")
+                    ),
+                    "editable": bool(numero) and tipo in EDIT_FORM_BY_TIPO,
+                    "acta_filename": acta_fname,
+                    "acta_exists": bool(acta_fname) and os.path.exists(os.path.join(PDF_DIR, acta_fname)),
+                    "susp_filename": susp_fname,
+                    "susp_exists": bool(susp_fname) and os.path.exists(os.path.join(PDF_DIR, susp_fname)),
+                    "liq_filename": liq_fname,
+                    "liq_exists": bool(liq_fname) and os.path.exists(os.path.join(PDF_DIR, liq_fname)),
+                    "otrosi_count": len(otrosi_items),
+                    "otrosi_items": otrosi_items,
+                })
+            return render_template(
+                "tabla_contratos.html",
+                data=records,
+                pdfs=pdf_info,
+                labels=COLUMN_LABELS,
+                hidden_cols=hidden_cols,
+                estados=CONTRACT_STATUSES,
+                estado_default=DEFAULT_CONTRACT_STATUS,
+                mensaje=request.args.get("msg"),
+                categoria=request.args.get("cat", "success"),
+            )
         except Exception as e:
             return f"Error al leer el archivo Excel: {e}"
     return "No hay contratos registrados o el archivo no existe."
+
+# --- RUTA PARA FORZAR LA SINCRONIZACIÓN MANUAL CON GOOGLE SHEETS ---
+
+@app.route("/sync_sheets")
+def sync_sheets():
+    """Fuerza una sincronización completa de 'contracts.xlsx' con Google Sheets.
+
+    Redirige de vuelta a la tabla con un mensaje que refleja el resultado:
+    éxito (verde) o aviso (amarillo) si la sincronización se omitió por falta de
+    'gspread'/credenciales. Nunca genera un error 500.
+    """
+    if not GOOGLE_SYNC_ENABLED:
+        msg = "La sincronización con Google Sheets está desactivada (GOOGLE_SYNC_ENABLED=0)."
+        cat = "warning"
+    elif not _GSPREAD_AVAILABLE:
+        msg = "No se pudo sincronizar: falta instalar la librería 'gspread' (pip install -r requirements.txt)."
+        cat = "warning"
+    elif not os.path.exists(GOOGLE_CREDENTIALS_FILE):
+        msg = "No se pudo sincronizar: falta el archivo de credenciales 'credentials.json'. Consulta GOOGLE_SHEETS_SETUP.md."
+        cat = "warning"
+    elif sincronizar_google_sheets():
+        msg = "Contratos sincronizados con Google Sheets correctamente."
+        cat = "success"
+    else:
+        msg = "No se pudo sincronizar con Google Sheets. Revisa la consola, las credenciales y que la hoja esté compartida con la cuenta de servicio."
+        cat = "danger"
+    return redirect(url_for("tabla_contratos", msg=msg, cat=cat))
+
+# --- RUTA PARA SERVIR/VER LOS PDF GENERADOS ---
+
+@app.route("/ver_pdf/<path:filename>")
+def ver_pdf(filename):
+    """Sirve de forma segura un PDF de la carpeta 'pdfs/' para verlo en el navegador.
+
+    'send_from_directory' evita el path traversal (rutas fuera de 'pdfs/').
+    Si el archivo no existe, se informa al usuario sin generar un error 500.
+    """
+    if not os.path.exists(os.path.join(PDF_DIR, filename)):
+        return "El PDF no se encuentra disponible.", 404
+    try:
+        # as_attachment=False -> se muestra en línea (nueva pestaña), no se descarga.
+        return send_from_directory(PDF_DIR, filename, as_attachment=False)
+    except Exception:
+        return "El PDF no se encuentra disponible.", 404
+
+# --- RUTA PARA ACTUALIZAR EL ESTADO DE UN CONTRATO (AJAX) ---
+
+@app.route("/update_contract_status", methods=["POST"])
+def update_contract_status():
+    """Actualiza únicamente la columna 'contract_status' de un contrato en el Excel.
+
+    Recibe 'contract_number' y 'new_status' (form-encoded, vía AJAX) y guarda el
+    nuevo estado en la fila correspondiente sin alterar las demás columnas.
+    """
+    contract_number = request.form.get("contract_number", "").strip()
+    new_status = request.form.get("new_status", "").strip()
+
+    if not contract_number:
+        return jsonify(ok=False, error="Falta el número de contrato."), 400
+    if new_status not in CONTRACT_STATUSES:
+        return jsonify(ok=False, error="Estado no válido."), 400
+
+    excel_file = "contracts.xlsx"
+    if not os.path.exists(excel_file):
+        return jsonify(ok=False, error="No existe el archivo de contratos."), 404
+
+    try:
+        df = pd.read_excel(excel_file)
+        # Garantiza la existencia de la columna sin tocar el resto del esquema.
+        if "contract_status" not in df.columns:
+            df["contract_status"] = ""
+        # Máscara por número de contrato SIN modificar la columna almacenada
+        # (se compara en versión texto para evitar choques de tipos).
+        mask = df["contract_number"].astype(str).str.strip() == contract_number
+        if not mask.any():
+            return jsonify(ok=False, error="No se encontró el contrato."), 404
+
+        df.loc[mask, "contract_status"] = new_status
+        df.to_excel(excel_file, index=False)
+        sincronizar_google_sheets()  # refleja el nuevo estado en Google Sheets
+        return jsonify(ok=True, contract_number=contract_number, new_status=new_status)
+    except Exception as e:
+        return jsonify(ok=False, error=str(e)), 500
+
+# --- RUTA PARA MODIFICAR / EDITAR UN CONTRATO EXISTENTE ---
+
+@app.route("/editar_contrato/<contract_number>", methods=["GET", "POST"])
+def editar_contrato(contract_number):
+    """Edita un contrato existente: GET pre-llena el formulario; POST actualiza la
+    fila (sin duplicar) y regenera su PDF."""
+    excel_file = "contracts.xlsx"
+    if not os.path.exists(excel_file):
+        return "No hay contratos registrados o el archivo no existe.", 404
+
+    try:
+        df = pd.read_excel(excel_file)
+    except Exception as e:
+        return f"Error al leer el archivo Excel: {e}", 500
+
+    mask = df["contract_number"].astype(str).str.strip() == str(contract_number).strip()
+    if not mask.any():
+        return "Error: No se encontró el contrato con ese número.", 404
+
+    idx = df.index[mask][0]
+    tipo = str(df.at[idx, "tipo_contrato"]).strip()
+    template = EDIT_FORM_BY_TIPO.get(tipo)
+    generador = GEN_BY_TIPO.get(tipo)
+    if not template or not generador:
+        return f"Tipo de contrato no editable: '{tipo}'.", 400
+
+    # --- GET: renderiza el formulario con los datos existentes ---
+    if request.method == "GET":
+        datos = _row_para_edicion(df.loc[idx].to_dict())
+        return render_template(
+            template,
+            datos=datos,
+            form_action=url_for("editar_contrato", contract_number=contract_number),
+            is_edit=True,
+        )
+
+    # --- POST: actualiza la fila y regenera el PDF ---
+    datos = request.form.to_dict()
+    datos.pop("is_edit", None)                # marca de control, no es columna
+    datos["tipo_contrato"] = tipo             # el tipo no cambia en edición
+    # Conserva el estado actual del contrato (el formulario no lo incluye).
+    estado_actual = df.at[idx, "contract_status"] if "contract_status" in df.columns else DEFAULT_CONTRACT_STATUS
+    datos["contract_status"] = DEFAULT_CONTRACT_STATUS if pd.isna(estado_actual) else str(estado_actual)
+
+    # Regenera el PDF con los valores numéricos crudos (el generador formatea internamente).
+    generador(datos)
+
+    # Guarda en Excel los montos formateados (cifra + letras), igual que en la creación.
+    for campo in MONEY_FIELDS_BY_TIPO.get(tipo, []):
+        datos[campo] = formatear_moneda(datos.get(campo, ""))
+
+    # Actualiza SOLO las columnas presentes en el formulario (el resto de la fila se conserva).
+    for k, v in datos.items():
+        if k not in df.columns:
+            df[k] = ""
+        df[k] = df[k].astype(object)   # evita conflictos de dtype al sobrescribir
+        df.at[idx, k] = v
+
+    df = _reordenar_columnas_fechas(df)
+    df.to_excel(excel_file, index=False)
+    sincronizar_google_sheets()  # refleja la edición del contrato en Google Sheets
+
+    return redirect(url_for("tabla_contratos", msg="Contrato actualizado correctamente"))
 
 # --- Rutas para crear contratos (procesar formularios) ---
 
@@ -73,9 +1277,14 @@ def tabla_contratos():
 
 @app.route("/create_obra", methods=["POST"])
 def create_obra():
-    datos = request.form.to_dict()
+    datos = request.form.to_dict()  # incluye start_date y end_date enviados por el formulario
     datos['tipo_contrato'] = 'Obra Civil' # Añadir tipo de contrato
-    generar_pdf_obra(datos)
+    datos['contract_status'] = DEFAULT_CONTRACT_STATUS  # Estado inicial del contrato
+    generar_pdf_obra(datos)  # el PDF formatea internamente los montos numéricos a letras
+
+    # Guardar en Excel la versión formateada (cifra + letras) de los montos
+    datos['value'] = formatear_moneda(datos.get('value', ''))
+    datos['advance_value'] = formatear_moneda(datos.get('advance_value', ''))
 
     # Guardar en Excel
     excel_file = "contracts.xlsx"
@@ -84,10 +1293,45 @@ def create_obra():
     except Exception as e: # Manejo de error si el excel está corrupto o no es un excel válido
         print(f"Error leyendo el Excel: {e}. Se creará uno nuevo.")
         df_excel = pd.DataFrame()
-        
+
     df_new_row = pd.DataFrame([datos])
     df_final = pd.concat([df_excel, df_new_row], ignore_index=True)
+    # Ubicar 'start_date' y 'end_date' justo después de 'contract_time' (duración)
+    df_final = _reordenar_columnas_fechas(df_final)
     df_final.to_excel(excel_file, index=False)
+    sincronizar_google_sheets()  # refleja el nuevo contrato en Google Sheets
+
+    return redirect("/")
+
+#contrato de construccion:
+
+@app.route("/create_construccion", methods=["POST"])
+def create_construccion():
+    datos = request.form.to_dict()  # incluye start_date y end_date enviados por el formulario
+    datos['tipo_contrato'] = 'Construcción' # Añadir tipo de contrato
+    datos['contract_status'] = DEFAULT_CONTRACT_STATUS  # Estado inicial del contrato
+    generar_pdf_construccion(datos)  # el PDF formatea internamente los montos numéricos a letras
+
+    # Guardar en Excel la versión formateada (cifra + letras) de los montos
+    datos['value'] = formatear_moneda(datos.get('value', ''))
+    datos['value_per_m2'] = formatear_moneda(datos.get('value_per_m2', ''))
+    datos['advance_value'] = formatear_moneda(datos.get('advance_value', ''))
+    datos['monthly_payment'] = formatear_moneda(datos.get('monthly_payment', ''))
+
+    # Guardar en Excel
+    excel_file = "contracts.xlsx"
+    try:
+        df_excel = pd.read_excel(excel_file) if os.path.exists(excel_file) else pd.DataFrame()
+    except Exception as e: # Manejo de error si el excel está corrupto o no es un excel válido
+        print(f"Error leyendo el Excel: {e}. Se creará uno nuevo.")
+        df_excel = pd.DataFrame()
+
+    df_new_row = pd.DataFrame([datos])
+    df_final = pd.concat([df_excel, df_new_row], ignore_index=True)
+    # Ubicar 'start_date' y 'end_date' justo después de 'contract_time' (duración)
+    df_final = _reordenar_columnas_fechas(df_final)
+    df_final.to_excel(excel_file, index=False)
+    sincronizar_google_sheets()  # refleja el nuevo contrato en Google Sheets
 
     return redirect("/")
 
@@ -97,7 +1341,12 @@ def create_obra():
 def create_suministro():
     datos = request.form.to_dict()
     datos['tipo_contrato'] = 'Suministro e Instalación' # Añadir tipo de contrato
-    generar_pdf_suministro(datos) 
+    datos['contract_status'] = DEFAULT_CONTRACT_STATUS  # Estado inicial del contrato
+    generar_pdf_suministro(datos)  # el PDF formatea internamente los montos numéricos a letras
+
+    # Guardar en Excel la versión formateada (cifra + letras) de los montos
+    datos['value'] = formatear_moneda(datos.get('value', ''))
+    datos['advance_value'] = formatear_moneda(datos.get('advance_value', ''))
 
     # Lógica para guardar en Excel
     excel_file = "contracts.xlsx"
@@ -109,7 +1358,10 @@ def create_suministro():
 
     df_new_row = pd.DataFrame([datos])
     df_final = pd.concat([df_excel, df_new_row], ignore_index=True)
+    # Ubicar 'start_date' y 'end_date' justo después de 'contract_time' (duración)
+    df_final = _reordenar_columnas_fechas(df_final)
     df_final.to_excel(excel_file, index=False)
+    sincronizar_google_sheets()  # refleja el nuevo contrato en Google Sheets
 
     return redirect("/")
 
@@ -119,7 +1371,12 @@ def create_suministro():
 def create_prestacion():
     datos = request.form.to_dict()
     datos['tipo_contrato'] = 'Prestación de Servicios' # Añadir tipo de contrato
-    generar_pdf_prestacion(datos)
+    datos['contract_status'] = DEFAULT_CONTRACT_STATUS  # Estado inicial del contrato
+    generar_pdf_prestacion(datos)  # el PDF formatea internamente los montos numéricos a letras
+
+    # Guardar en Excel la versión formateada (cifra + letras) de los montos
+    datos['value'] = formatear_moneda(datos.get('value', ''))
+    datos['advance_value'] = formatear_moneda(datos.get('advance_value', ''))
 
     # Lógica para guardar en Excel
     excel_file = "contracts.xlsx"
@@ -128,10 +1385,13 @@ def create_prestacion():
     except Exception as e:
         print(f"Error leyendo el Excel: {e}. Se creará uno nuevo.")
         df_excel = pd.DataFrame()
-        
+
     df_new_row = pd.DataFrame([datos])
     df_final = pd.concat([df_excel, df_new_row], ignore_index=True)
+    # Ubicar 'start_date' y 'end_date' justo después de 'contract_time' (duración)
+    df_final = _reordenar_columnas_fechas(df_final)
     df_final.to_excel(excel_file, index=False)
+    sincronizar_google_sheets()  # refleja el nuevo contrato en Google Sheets
 
     return redirect("/")
 
@@ -141,7 +1401,11 @@ def create_prestacion():
 def create_orden_servicio():
     datos = request.form.to_dict()
     datos['tipo_contrato'] = 'Orden de Servicio' # Añadir tipo de contrato
-    generar_pdf_orden_servicio(datos)
+    datos['contract_status'] = DEFAULT_CONTRACT_STATUS  # Estado inicial del contrato
+    generar_pdf_orden_servicio(datos)  # el PDF formatea internamente el monto numérico a letras
+
+    # Guardar en Excel la versión formateada (cifra + letras) del valor
+    datos['value'] = formatear_moneda(datos.get('value', ''))
 
     # Logica para guardar en Excel
     excel_file = "contracts.xlsx"
@@ -150,62 +1414,560 @@ def create_orden_servicio():
     except Exception as e: # Manejo de error si el excel está corrupto o no es un excel válido
         print(f"Error leyendo el Excel: {e}. Se creará uno nuevo.")
         df_excel = pd.DataFrame()
-        
+
     df_new_row = pd.DataFrame([datos])
     df_final = pd.concat([df_excel, df_new_row], ignore_index=True)
+    # Ubicar 'start_date' y 'end_date' justo después de 'contract_time' (duración)
+    df_final = _reordenar_columnas_fechas(df_final)
     df_final.to_excel(excel_file, index=False)
+    sincronizar_google_sheets()  # refleja el nuevo contrato en Google Sheets
 
     return redirect("/")
 
-# Otrosi: 
+# Otrosi:
+
+def _siguiente_num_otrosi(df, idx):
+    """Devuelve el siguiente consecutivo de Otrosí para la fila 'idx'.
+
+    Cuenta las columnas numeradas 'objeto_otrosi_<N>' que ya tengan un valor no vacío
+    en esa fila y devuelve el mayor N + 1 (1 si el contrato aún no tiene ningún Otrosí).
+    """
+    max_n = 0
+    for col in df.columns:
+        m = re.match(r"^objeto_otrosi_(\d+)$", str(col))
+        if not m:
+            continue
+        val = df.at[idx, col]
+        if not (pd.isna(val) or str(val).strip().lower() in ("", "nan", "none")):
+            max_n = max(max_n, int(m.group(1)))
+    return max_n + 1
+
 
 @app.route("/create_otrosi", methods=["POST"])
 def create_otrosi():
     # Obtener datos del formulario
     datos = request.form.to_dict()
-    
+
     # Extraer las 4 variables específicas del Otrosí
-    numero_contrato = datos.get('contract_number')
+    # El formulario SIEMPRE envía el número como texto (p. ej. "43"), mientras que en
+    # el Excel la columna 'contract_number' puede estar almacenada como entero (int64).
+    numero_contrato = (datos.get('contract_number') or "").strip()
     objeto_otrosi = datos.get('contract_object')
-    valor_otrosi = datos.get('value')
     duracion_otrosi = datos.get('contract_time')
     observaciones_otrosi = datos.get('special_observations')
-    
+
+    # ¿Se adiciona valor al Otrosí? ("si"/"no"). Por defecto "si" para no romper el flujo previo.
+    adiciona_valor = (datos.get('adiciona_valor') or 'si').strip().lower()
+    LEYENDA_SIN_VALOR = "No se adicionó valor a este otrosí."
+    if adiciona_valor == 'no':
+        # No se adiciona valor: se ignora cualquier cifra y se registra la leyenda explícita.
+        valor_otrosi = LEYENDA_SIN_VALOR
+        datos['value'] = LEYENDA_SIN_VALOR      # se propaga a la plantilla del PDF
+        datos['adiciona_valor'] = 'no'
+    else:
+        adiciona_valor = 'si'
+        # El formulario envía el valor como número plano; se guarda en el Excel ya
+        # formateado a cifra + letras (igual que en los demás contratos). El PDF recibe
+        # 'datos' con el número crudo y lo formatea internamente.
+        valor_otrosi = formatear_moneda(datos.get('value', ''))
+        datos['adiciona_valor'] = 'si'
+
+    # Validación temprana: sin número de contrato no hay nada que buscar.
+    if not numero_contrato:
+        print("[Otrosí] No se recibió número de contrato en el formulario.")
+        return "Error: No se seleccionó ningún contrato para el Otrosí.", 400
+
     # Leer el Excel actual
     excel_file = "contracts.xlsx"
+    if not os.path.exists(excel_file):
+        print(f"[Otrosí] No existe el archivo de contratos: {excel_file}")
+        return "Error: No hay contratos registrados o el archivo no existe.", 404
+
     try:
         df = pd.read_excel(excel_file)
-        
-        # Convertir las columnas del Otrosí a tipo string para evitar errores de tipo
-        columnas_otrosi = ['objeto_otrosi', 'valor_otrosi', 'duracion_otrosi', 'observaciones_otrosi']
-        for col in columnas_otrosi:
-            if col in df.columns:
-                df[col] = df[col].astype(str)
-        
-        # Buscar la fila del contrato por número
-        mask = df['contract_number'] == numero_contrato
-        if mask.any():
-            # Actualizar solo las 4 columnas del Otrosí
-            df.loc[mask, 'objeto_otrosi'] = str(objeto_otrosi)
-            df.loc[mask, 'valor_otrosi'] = str(valor_otrosi)
-            df.loc[mask, 'duracion_otrosi'] = str(duracion_otrosi)
-            df.loc[mask, 'observaciones_otrosi'] = str(observaciones_otrosi)
-            
-            # Guardar el Excel actualizado
-            df.to_excel(excel_file, index=False)
-            
-            # Generar el PDF del Otrosí
-            generar_pdf_otrosi(datos)
-            
-            return redirect("/")
-        else:
-            return "Error: No se encontró el contrato con ese número."
-            
+
+        # Buscar la fila del contrato por número.
+        # CLAVE: se comparan AMBOS lados como texto normalizado (mismo patrón que usan
+        # update_contract_status, editar_contrato y obtener_datos_contrato_original).
+        # Sin esto, comparar una columna int64 (43) contra el string del formulario
+        # ("43") devuelve siempre False y el contrato "no se encuentra".
+        # _normalizar_numero unifica enteros, flotantes (43.0 -> "43") y texto.
+        numeros_norm = df['contract_number'].apply(_normalizar_numero)
+        mask = numeros_norm == _normalizar_numero(numero_contrato)
+        if not mask.any():
+            # Log detallado para diagnosticar rápidamente un fallo de coincidencia.
+            disponibles = sorted(set(numeros_norm.tolist()))
+            print(
+                f"[Otrosí] No se encontró el contrato '{numero_contrato}'. "
+                f"Números disponibles en el Excel: {disponibles}"
+            )
+            return (
+                f"Error: No se encontró el contrato con el número '{numero_contrato}'. "
+                f"Verifica que el contrato exista en la lista de contratos.",
+                404,
+            )
+
+        idx = df.index[mask][0]
+
+        # --- NUMERACIÓN AUTOMÁTICA ---
+        # Se asigna el siguiente consecutivo de Otrosí para ESTE contrato (1, 2, 3, ...).
+        num_otrosi = _siguiente_num_otrosi(df, idx)
+        fecha_otrosi = date.today().isoformat()  # fecha de creación del Otrosí (YYYY-MM-DD)
+
+        # --- PERSISTENCIA EN COLUMNAS NUMERADAS DINÁMICAMENTE ---
+        # Cada Otrosí vive en su propio juego de columnas ('..._1', '..._2', ...) para
+        # conservar el historial completo sin sobrescribir los otrosíes anteriores.
+        cols_otrosi = {
+            f"objeto_otrosi_{num_otrosi}": str(objeto_otrosi),
+            f"valor_otrosi_{num_otrosi}": str(valor_otrosi),
+            f"duracion_otrosi_{num_otrosi}": str(duracion_otrosi),
+            f"observaciones_otrosi_{num_otrosi}": str(observaciones_otrosi),
+            f"adiciona_valor_otrosi_{num_otrosi}": "Sí" if adiciona_valor == 'si' else "No",
+            f"fecha_otrosi_{num_otrosi}": fecha_otrosi,
+        }
+        for col, val in cols_otrosi.items():
+            if col not in df.columns:
+                df[col] = ""                 # crea la columna si aún no existe
+            df[col] = df[col].astype(object)  # evita conflictos de dtype al escribir
+            df.at[idx, col] = val
+
+        # Guardar el Excel actualizado
+        df.to_excel(excel_file, index=False)
+        sincronizar_google_sheets()  # refleja el Otrosí en Google Sheets
+
+        # Generar el PDF del Otrosí (numerado, sin sobrescribir los anteriores).
+        datos['otrosi_num'] = str(num_otrosi)
+        datos['fecha_otrosi'] = fecha_otrosi
+        generar_pdf_otrosi(datos)
+
+        print(f"[Otrosí] Otrosí No. {num_otrosi} del contrato '{numero_contrato}' generado correctamente.")
+        return redirect(url_for(
+            "tabla_contratos",
+            msg=f"Otrosí No. {num_otrosi} generado y registrado para el contrato {numero_contrato}.",
+        ))
+
     except Exception as e:
-        return f"Error al procesar el Otrosí: {e}"
+        print(f"[Otrosí] Error al procesar el Otrosí para el contrato '{numero_contrato}': {e}")
+        return f"Error al procesar el Otrosí: {e}", 500
+
+# Acta de Inicio:
+
+@app.route("/create_acta_inicio", methods=["POST"])
+def create_acta_inicio():
+    """Genera el Acta de Inicio en PDF a partir de un contrato existente y ancla la
+    vigencia del contrato a la 'Fecha de Iniciación' establecida en el acta.
+
+    - Genera 'pdfs/Acta_Inicio_<numero>.pdf'.
+    - Registra la 'Fecha de Acta de Inicio' (columna 'acta_inicio_date') en el Excel.
+    - Actualiza 'start_date' y 'end_date' del contrato con las fechas del acta, de modo
+      que la contabilización de la vigencia parta de la fecha de iniciación del acta.
+    """
+    datos = request.form.to_dict()
+    numero_contrato = (datos.get("contract_number") or "").strip()
+    if not numero_contrato:
+        return "Error: No se seleccionó ningún contrato para el Acta de Inicio.", 400
+
+    excel_file = "contracts.xlsx"
+    if not os.path.exists(excel_file):
+        return "Error: No hay contratos registrados o el archivo no existe.", 404
+
+    try:
+        df = pd.read_excel(excel_file)
+    except Exception as e:
+        return f"Error al leer el archivo Excel: {e}", 500
+
+    # Localizar el contrato (comparación normalizada como en las demás rutas).
+    numeros_norm = df["contract_number"].apply(_normalizar_numero)
+    mask = numeros_norm == _normalizar_numero(numero_contrato)
+    if not mask.any():
+        disponibles = sorted(set(numeros_norm.tolist()))
+        print(f"[Acta de Inicio] No se encontró el contrato '{numero_contrato}'. Disponibles: {disponibles}")
+        return (
+            f"Error: No se encontró el contrato con el número '{numero_contrato}'. "
+            f"Verifica que el contrato exista en la lista de contratos.",
+            404,
+        )
+
+    # Usar el número normalizado del contrato (unifica 43.0 -> '43') para el nombre del
+    # PDF, de modo que coincida con el enlace mostrado en la tabla de contratos.
+    numero_norm = _normalizar_numero(df.loc[mask, "contract_number"].iloc[0])
+    datos["contract_number"] = numero_norm
+
+    try:
+        # Generar el PDF (recibe el valor numérico crudo; lo formatea internamente).
+        generar_pdf_acta_inicio(datos)
+
+        # Garantizar la existencia de las columnas de fecha sin alterar el resto del esquema.
+        for col in ("acta_inicio_date", "start_date", "end_date"):
+            if col not in df.columns:
+                df[col] = ""
+            df[col] = df[col].astype(object)
+
+        fecha_inicio = datos.get("fecha_iniciacion", "")
+        fecha_fin = datos.get("fecha_terminacion", "")
+
+        # La vigencia del contrato se ancla a la fecha de iniciación del acta.
+        df.loc[mask, "acta_inicio_date"] = fecha_inicio
+        df.loc[mask, "start_date"] = fecha_inicio
+        df.loc[mask, "end_date"] = fecha_fin
+
+        df = _reordenar_columnas_fechas(df)
+        df.to_excel(excel_file, index=False)
+        sincronizar_google_sheets()  # refleja el acta/fechas en Google Sheets
+
+        print(f"[Acta de Inicio] Contrato '{numero_norm}' actualizado y PDF generado correctamente.")
+        return redirect(url_for(
+            "tabla_contratos",
+            msg=f"Acta de Inicio generada para el contrato {numero_norm}. La vigencia se ancló a la fecha de iniciación del acta.",
+        ))
+    except Exception as e:
+        print(f"[Acta de Inicio] Error al procesar el acta del contrato '{numero_contrato}': {e}")
+        return f"Error al procesar el Acta de Inicio: {e}", 500
+
+# Acta de Suspensión Temporal:
+
+@app.route("/create_suspension", methods=["POST"])
+def create_suspension():
+    """Genera el Acta de Suspensión Temporal en PDF a partir de un contrato existente y
+    registra en el Excel las fechas de suspensión y los datos asociados.
+
+    - Genera 'pdfs/Suspensión_contrato_<numero>.pdf'.
+    - Crea/actualiza las columnas 'suspension_inicio' y 'suspension_fin' (y datos de apoyo).
+    - Deja el contrato en estado 'Suspendido'.
+    """
+    datos = request.form.to_dict()
+    numero_contrato = (datos.get("contract_number") or "").strip()
+    if not numero_contrato:
+        return "Error: No se seleccionó ningún contrato para la suspensión.", 400
+
+    excel_file = "contracts.xlsx"
+    if not os.path.exists(excel_file):
+        return "Error: No hay contratos registrados o el archivo no existe.", 404
+
+    try:
+        df = pd.read_excel(excel_file)
+    except Exception as e:
+        return f"Error al leer el archivo Excel: {e}", 500
+
+    # Localizar el contrato (comparación normalizada como en las demás rutas).
+    numeros_norm = df["contract_number"].apply(_normalizar_numero)
+    mask = numeros_norm == _normalizar_numero(numero_contrato)
+    if not mask.any():
+        disponibles = sorted(set(numeros_norm.tolist()))
+        print(f"[Suspensión] No se encontró el contrato '{numero_contrato}'. Disponibles: {disponibles}")
+        return (
+            f"Error: No se encontró el contrato con el número '{numero_contrato}'. "
+            f"Verifica que el contrato exista en la lista de contratos.",
+            404,
+        )
+
+    # Usar el número normalizado (43.0 -> '43') para el nombre del PDF y las columnas.
+    numero_norm = _normalizar_numero(df.loc[mask, "contract_number"].iloc[0])
+    datos["contract_number"] = numero_norm
+
+    try:
+        # Generar el PDF (recibe el valor numérico crudo; lo formatea internamente).
+        generar_pdf_suspension(datos)
+
+        # Garantizar la existencia de las columnas de suspensión sin alterar el resto.
+        columnas_susp = (
+            "suspension_inicio", "suspension_fin", "valor_ejecutado",
+            "porcentaje_avance", "motivo_suspension",
+        )
+        for col in columnas_susp:
+            if col not in df.columns:
+                df[col] = ""
+            df[col] = df[col].astype(object)
+
+        df.loc[mask, "suspension_inicio"] = datos.get("suspension_inicio", "")
+        df.loc[mask, "suspension_fin"] = datos.get("suspension_fin", "")
+        # El monto ejecutado se guarda formateado (cifra + letras), igual que los demás montos.
+        df.loc[mask, "valor_ejecutado"] = formatear_moneda(datos.get("valor_ejecutado", ""))
+        df.loc[mask, "porcentaje_avance"] = datos.get("avance_obra", "")
+        df.loc[mask, "motivo_suspension"] = datos.get("motivo_suspension", "")
+
+        # El contrato queda marcado como 'Suspendido' (estado válido del sistema).
+        if "contract_status" not in df.columns:
+            df["contract_status"] = ""
+        df["contract_status"] = df["contract_status"].astype(object)
+        df.loc[mask, "contract_status"] = "Suspendido"
+
+        df = _reordenar_columnas_fechas(df)
+        df.to_excel(excel_file, index=False)
+        sincronizar_google_sheets()  # refleja la suspensión/estado en Google Sheets
+
+        print(f"[Suspensión] Contrato '{numero_norm}' suspendido y PDF generado correctamente.")
+        return redirect(url_for(
+            "tabla_contratos",
+            msg=f"Acta de Suspensión generada para el contrato {numero_norm}. El contrato quedó en estado 'Suspendido'.",
+        ))
+    except Exception as e:
+        print(f"[Suspensión] Error al procesar la suspensión del contrato '{numero_contrato}': {e}")
+        return f"Error al procesar el Acta de Suspensión: {e}", 500
+
+# Acta de Liquidación Bilateral:
+
+@app.route("/create_acta_liquidacion", methods=["POST"])
+def create_acta_liquidacion():
+    """Genera el Acta de Liquidación Bilateral en PDF a partir de un contrato existente y
+    registra en el Excel la fecha de emisión del documento.
+
+    - Genera 'pdfs/Acta_Liquidacion_<numero>.pdf'.
+    - Crea/actualiza la columna 'acta_liquidacion' con la fecha (YYYY-MM-DD) de emisión.
+    - Deja el contrato en estado 'Liquidado' (estado válido del sistema).
+    """
+    datos = request.form.to_dict()
+    numero_contrato = (datos.get("contract_number") or "").strip()
+    if not numero_contrato:
+        return "Error: No se seleccionó ningún contrato para el Acta de Liquidación.", 400
+
+    excel_file = "contracts.xlsx"
+    if not os.path.exists(excel_file):
+        return "Error: No hay contratos registrados o el archivo no existe.", 404
+
+    try:
+        df = pd.read_excel(excel_file)
+    except Exception as e:
+        return f"Error al leer el archivo Excel: {e}", 500
+
+    # Localizar el contrato (comparación normalizada como en las demás rutas).
+    numeros_norm = df["contract_number"].apply(_normalizar_numero)
+    mask = numeros_norm == _normalizar_numero(numero_contrato)
+    if not mask.any():
+        disponibles = sorted(set(numeros_norm.tolist()))
+        print(f"[Acta de Liquidación] No se encontró el contrato '{numero_contrato}'. Disponibles: {disponibles}")
+        return (
+            f"Error: No se encontró el contrato con el número '{numero_contrato}'. "
+            f"Verifica que el contrato exista en la lista de contratos.",
+            404,
+        )
+
+    # Usar el número normalizado (43.0 -> '43') para el nombre del PDF y las columnas.
+    numero_norm = _normalizar_numero(df.loc[mask, "contract_number"].iloc[0])
+    datos["contract_number"] = numero_norm
+
+    try:
+        # Generar el PDF (recibe los valores numéricos crudos; los formatea internamente).
+        generar_pdf_acta_liquidacion(datos)
+
+        # Garantizar la existencia de la columna del Acta de Liquidación sin alterar el resto
+        # del esquema; se crea al final del Excel si aún no existe.
+        if "acta_liquidacion" not in df.columns:
+            df["acta_liquidacion"] = ""
+        df["acta_liquidacion"] = df["acta_liquidacion"].astype(object)
+
+        # Se registra la fecha en la que se emitió/generó el documento.
+        df.loc[mask, "acta_liquidacion"] = date.today().isoformat()
+
+        # El contrato queda marcado como 'Liquidado' (estado válido del sistema).
+        if "contract_status" not in df.columns:
+            df["contract_status"] = ""
+        df["contract_status"] = df["contract_status"].astype(object)
+        df.loc[mask, "contract_status"] = "Liquidado"
+
+        df = _reordenar_columnas_fechas(df)
+        df.to_excel(excel_file, index=False)
+        sincronizar_google_sheets()  # refleja el acta/estado en Google Sheets
+
+        print(f"[Acta de Liquidación] Contrato '{numero_norm}' liquidado y PDF generado correctamente.")
+        return redirect(url_for(
+            "tabla_contratos",
+            msg=f"Acta de Liquidación generada para el contrato {numero_norm}. El contrato quedó en estado 'Liquidado'.",
+        ))
+    except Exception as e:
+        print(f"[Acta de Liquidación] Error al procesar la liquidación del contrato '{numero_contrato}': {e}")
+        return f"Error al procesar el Acta de Liquidación: {e}", 500
+
+# Acta de Reinicio de Contrato (genera documento Word .docx):
+
+def _append_fecha_historial(valor_actual, nueva_fecha):
+    """Concatena una fecha al historial de una celda sin duplicarla.
+
+    Devuelve 'f1, f2, f3' preservando las fechas previas. Si la nueva fecha ya está
+    registrada o viene vacía, no la vuelve a añadir.
+    """
+    nueva = str(nueva_fecha or "").strip()
+    actual = "" if valor_actual is None else str(valor_actual).strip()
+    if actual.lower() in ("", "nan", "none"):
+        actual = ""
+    if not nueva:
+        return actual
+    existentes = [p.strip() for p in actual.split(",") if p.strip()]
+    if nueva in existentes:
+        return actual
+    existentes.append(nueva)
+    return ", ".join(existentes)
+
+
+@app.route("/acta_reinicio")
+def acta_reinicio_form():
+    """Muestra el formulario del Acta de Reinicio con la lista de contratos existentes
+    para seleccionar uno y autocompletar sus datos."""
+    excel_file = "contracts.xlsx"
+    contratos = []
+    if os.path.exists(excel_file):
+        try:
+            df = pd.read_excel(excel_file).fillna("")
+            contratos = df.to_dict(orient="records")
+        except Exception:
+            contratos = []
+    return render_template("form_acta_reinicio.html", contratos=contratos)
+
+
+@app.route("/create_acta_reinicio", methods=["POST"])
+def create_acta_reinicio():
+    """Genera el Acta de Reinicio en Word (.docx) y actualiza el Excel.
+
+    - Genera 'actas_word/Acta_Reinicio_<numero>.docx' y lo entrega para descarga.
+    - Registra/concatena las fechas en las columnas 'fecha_suspension' y 'fecha_reinicio'.
+    - Deja el contrato en estado 'Activo' (estado válido del sistema).
+    - Nunca genera un error 500: si falta 'python-docx' lo informa con claridad.
+    """
+    datos = request.form.to_dict()
+    numero_contrato = (datos.get("contract_number") or "").strip()
+    if not numero_contrato:
+        return "Error: Debe indicar el número de contrato para el Acta de Reinicio.", 400
+
+    excel_file = "contracts.xlsx"
+
+    # --- Actualización del Excel (solo si el contrato existe) ---
+    if os.path.exists(excel_file):
+        try:
+            df = pd.read_excel(excel_file)
+            numeros_norm = df["contract_number"].apply(_normalizar_numero)
+            mask = numeros_norm == _normalizar_numero(numero_contrato)
+            if mask.any():
+                idx = df.index[mask][0]
+                # Usa el número normalizado del Excel para el nombre del archivo.
+                datos["contract_number"] = _normalizar_numero(df.at[idx, "contract_number"])
+                for col in ("fecha_suspension", "fecha_reinicio"):
+                    if col not in df.columns:
+                        df[col] = ""
+                    df[col] = df[col].astype(object)
+                df.at[idx, "fecha_suspension"] = _append_fecha_historial(
+                    df.at[idx, "fecha_suspension"], datos.get("fecha_ultima_suspension", "")
+                )
+                df.at[idx, "fecha_reinicio"] = _append_fecha_historial(
+                    df.at[idx, "fecha_reinicio"], datos.get("fecha_reinicio", "")
+                )
+                # El contrato se reactiva al reiniciarse.
+                if "contract_status" not in df.columns:
+                    df["contract_status"] = ""
+                df["contract_status"] = df["contract_status"].astype(object)
+                df.at[idx, "contract_status"] = "Activo"
+
+                df = _reordenar_columnas_fechas(df)
+                df.to_excel(excel_file, index=False)
+                sincronizar_google_sheets()  # refleja fechas/estado en Google Sheets
+            else:
+                print(f"[Acta de Reinicio] Contrato '{numero_contrato}' no está en el Excel; se genera el acta sin registrar fechas.")
+        except Exception as e:
+            print(f"[Acta de Reinicio] No se pudo actualizar el Excel: {e}")
+
+    # --- Generación del documento Word y entrega al usuario ---
+    try:
+        filepath = generar_docx_acta_reinicio(datos)
+    except ImportError:
+        return (
+            "No se pudo generar el Acta de Reinicio: falta la librería 'python-docx' "
+            "(pip install -r requirements.txt).",
+            500,
+        )
+    except Exception as e:
+        return f"No se pudo generar el Acta de Reinicio: {e}", 500
+
+    return send_file(
+        filepath,
+        as_attachment=True,
+        download_name=os.path.basename(filepath),
+        mimetype="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    )
+
+
+# Terminación de Contrato (genera documento Word .docx):
+
+@app.route("/terminacion_contrato")
+def terminacion_contrato_form():
+    """Muestra el formulario de Terminación de Contrato con la lista de contratos
+    existentes para seleccionar uno y autocompletar sus datos."""
+    excel_file = "contracts.xlsx"
+    contratos = []
+    if os.path.exists(excel_file):
+        try:
+            df = pd.read_excel(excel_file).fillna("")
+            contratos = df.to_dict(orient="records")
+        except Exception:
+            contratos = []
+    return render_template("form_terminacion_contrato.html", contratos=contratos)
+
+
+@app.route("/create_terminacion_contrato", methods=["POST"])
+def create_terminacion_contrato():
+    """Genera el Acta/Notificación de Terminación en Word (.docx) y actualiza el Excel.
+
+    - Genera 'actas_word/Terminacion_Contrato_<numero>.docx' y lo entrega para descarga.
+    - Registra 'fecha_terminacion' y 'motivo_terminacion' en el contrato.
+    - Deja el contrato en estado 'Finalizado' (estado válido del sistema).
+    - Nunca genera un error 500: si falta 'python-docx' lo informa con claridad.
+    """
+    datos = request.form.to_dict()
+    numero_contrato = (datos.get("contract_number") or "").strip()
+    if not numero_contrato:
+        return "Error: Debe indicar el número de contrato para la Terminación.", 400
+
+    excel_file = "contracts.xlsx"
+
+    # --- Actualización del Excel (solo si el contrato existe) ---
+    if os.path.exists(excel_file):
+        try:
+            df = pd.read_excel(excel_file)
+            numeros_norm = df["contract_number"].apply(_normalizar_numero)
+            mask = numeros_norm == _normalizar_numero(numero_contrato)
+            if mask.any():
+                idx = df.index[mask][0]
+                datos["contract_number"] = _normalizar_numero(df.at[idx, "contract_number"])
+                for col in ("fecha_terminacion", "motivo_terminacion"):
+                    if col not in df.columns:
+                        df[col] = ""
+                    df[col] = df[col].astype(object)
+                df.at[idx, "fecha_terminacion"] = datos.get("fecha_terminacion", "")
+                df.at[idx, "motivo_terminacion"] = datos.get("motivo_terminacion", "")
+                # El contrato queda finalizado tras la terminación.
+                if "contract_status" not in df.columns:
+                    df["contract_status"] = ""
+                df["contract_status"] = df["contract_status"].astype(object)
+                df.at[idx, "contract_status"] = "Finalizado"
+
+                df = _reordenar_columnas_fechas(df)
+                df.to_excel(excel_file, index=False)
+                sincronizar_google_sheets()  # refleja fecha/motivo/estado en Google Sheets
+            else:
+                print(f"[Terminación] Contrato '{numero_contrato}' no está en el Excel; se genera el acta sin registrar datos.")
+        except Exception as e:
+            print(f"[Terminación] No se pudo actualizar el Excel: {e}")
+
+    # --- Generación del documento Word y entrega al usuario ---
+    try:
+        filepath = generar_docx_terminacion(datos)
+    except ImportError:
+        return (
+            "No se pudo generar el Acta de Terminación: falta la librería 'python-docx' "
+            "(pip install -r requirements.txt).",
+            500,
+        )
+    except Exception as e:
+        return f"No se pudo generar el Acta de Terminación: {e}", 500
+
+    return send_file(
+        filepath,
+        as_attachment=True,
+        download_name=os.path.basename(filepath),
+        mimetype="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    )
+
 
 #final del codigo
-    
+
 if __name__ == "__main__":
     app.run(debug=True)
 

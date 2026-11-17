@@ -1,0 +1,670 @@
+================================================================================
+ DOCUMENTACIÓN TÉCNICA — PROYECTO "Contratos_Ingeurbanismo20"
+ Arquitectura, Funcionalidad y Operación
+================================================================================
+ Empresa:           INGEURBANISMO S.A.S.
+ Tipo de sistema:   Aplicación web interna (Flask) de generación y gestión del
+                    ciclo de vida de contratos y documentos jurídicos.
+ Documento:         Auditoría técnica integral (modo SOLO LECTURA).
+ Fecha del informe: 2026-11-16
+ Alcance:           Inspección completa de código, plantillas, datos y
+                    dependencias. NO se modificó ningún archivo del sistema;
+                    la única acción de escritura fue la creación de este .txt.
+================================================================================
+
+ÍNDICE
+  1. VISIÓN GENERAL DEL SISTEMA
+  2. ARQUITECTURA Y ESTRUCTURA DE DIRECTORIOS
+  3. STACK TECNOLÓGICO, HERRAMIENTAS Y DEPENDENCIAS
+  4. CATÁLOGO DETALLADO DE FUNCIONALIDADES Y MÓDULOS
+  5. MODELO DE DATOS Y ALMACENAMIENTO
+  6. GUÍA RÁPIDA DE DESPLIEGUE Y OPERACIÓN
+  ANEXO A. OBSERVACIONES TÉCNICAS DE LA AUDITORÍA
+
+
+================================================================================
+ 1. VISIÓN GENERAL DEL SISTEMA
+================================================================================
+
+1.1. PROPÓSITO
+-----------------
+El software es una plataforma web interna que automatiza la elaboración,
+registro y seguimiento de los documentos contractuales de INGEURBANISMO S.A.S.
+El usuario diligencia formularios web y el sistema:
+  - Genera documentos legales profesionales y uniformes en PDF (ReportLab) o
+    en Word editable (python-docx).
+  - Registra cada operación en una base de datos local en Excel
+    ('contracts.xlsx'), que funciona como repositorio único de contratos.
+  - Opcionalmente replica la información en una Hoja de Cálculo de Google
+    (Google Sheets), compartida con el área jurídica.
+
+1.2. PROBLEMA QUE RESUELVE
+--------------------------
+Reemplaza la redacción manual de minutas en Word (con el consiguiente riesgo de
+errores, inconsistencia de formato y pérdida de trazabilidad) por un flujo
+guiado que:
+  - Estandariza el texto jurídico y el estilo corporativo de cada documento.
+  - Convierte automáticamente los montos a letras (cifra + texto M/CTE).
+  - Reutiliza los datos del contrato original para las actas derivadas
+    (otrosí, inicio, suspensión, reinicio, terminación y liquidación),
+    evitando volver a digitar la información de las partes.
+  - Centraliza el estado y las fechas de todos los contratos en una sola
+    tabla consultable, con alertas de vencimiento y semaforización visual.
+
+1.3. FLUJO GENERAL DE EXTREMO A EXTREMO
+---------------------------------------
+  [1] MENÚ (index.html) ........... El usuario elige el documento a generar.
+  [2] FORMULARIO (GET /...) ....... Flask renderiza la plantilla del formulario.
+                                    Para documentos derivados, inyecta la lista
+                                    de contratos existentes como JSON.
+  [3] AUTOCOMPLETADO (JS) ......... Al elegir un número de contrato, JavaScript
+                                    rellena los campos del contrato original;
+                                    el usuario solo diligencia lo nuevo.
+  [4] ENVÍO (POST /create_*) ...... Flask captura request.form.to_dict().
+  [5] MAQUETADO DEL DOCUMENTO ..... El generador (pdf_generators/ o
+                                    docx_generators/) produce el archivo con
+                                    estilo corporativo y lo guarda en disco.
+  [6] REGISTRO EN EXCEL (pandas) .. Se crea/actualiza la fila del contrato y,
+                                    según el caso, su estado y fechas.
+  [7] SINCRONIZACIÓN (opcional) ... sincronizar_google_sheets() vuelca el Excel
+                                    a Google Sheets (si hay credenciales).
+  [8] RESPUESTA .................... redirect a la tabla con mensaje de éxito,
+                                    o descarga directa del archivo (Word).
+
+Patrón arquitectónico constante en todas las operaciones de creación:
+  Formulario -> request.form.to_dict() -> generador de documento ->
+  escritura en Excel con pandas -> sync Google Sheets -> redirect con mensaje.
+
+
+================================================================================
+ 2. ARQUITECTURA Y ESTRUCTURA DE DIRECTORIOS
+================================================================================
+
+2.1. ESTILO ARQUITECTÓNICO
+--------------------------
+Aplicación MONOLÍTICA con separación de responsabilidades estilo MVC ligero:
+  - CONTROLADOR / LÓGICA : app.py (todas las rutas Flask y la persistencia).
+  - CAPA DE SERVICIOS    : pdf_generators/ y docx_generators/ (construcción de
+                           documentos).
+  - VISTA                : templates/ (HTML + Jinja2) y static/ (CSS, logo).
+  - MODELO / PERSISTENCIA: contracts.xlsx (+ sincronización a Google Sheets).
+No usa base de datos relacional ni ORM; la "base de datos" es un archivo Excel.
+
+2.2. ÁRBOL DE DIRECTORIOS (se omite 'venv/' y '__pycache__/')
+-------------------------------------------------------------
+Contratos_Ingeurbanismo20/
+|
+|-- app.py ........................ Servidor Flask. Núcleo del sistema (~1970
+|                                   líneas): todas las rutas (GET de formularios
+|                                   y POST de creación/edición), utilidades de
+|                                   normalización, lógica de semáforo/alertas y
+|                                   la integración con Google Sheets.
+|
+|-- contracts.xlsx ................ Base de datos local (una fila por contrato).
+|-- requirements.txt .............. Dependencias de Python del proyecto.
+|-- abir_contratos.bat ............ Lanzador para Windows (crea/activa venv,
+|                                   arranca app.py y abre el navegador).
+|-- README.md ..................... Guía de instalación/uso (resumen).
+|-- GOOGLE_SHEETS_SETUP.md ........ Guía de configuración de Google Sheets.
+|-- .gitignore .................... Excluye venv, credentials.json, *.xlsx,
+|                                   *.pdf, cachés, etc.
+|-- logo_ingeurbanismo.jpg ........ Logo corporativo (copia en raíz).
+|-- ARQUITECTURA_Y_FUNCIONALIDAD.txt  Este documento.
+|
+|-- pdf_generators/ ............... Generadores de documentos PDF (ReportLab).
+|   |-- pdf_theme.py .............. Tema visual compartido: paleta corporativa,
+|   |                               estilos de párrafo, encabezado/pie, barras
+|   |                               de sección, tablas de variables, bloque de
+|   |                               firmas y formato de fecha larga en español.
+|   |                               Da identidad uniforme a todos los PDF.
+|   |-- numero_letras.py .......... Conversión de montos a letras (sin librerías
+|   |                               externas). Expone numero_a_letras() y
+|   |                               formatear_moneda() [idempotente y seguro].
+|   |-- obra_pdf.py ............... PDF del Contrato de Obra Civil.
+|   |-- construccion_pdf.py ....... PDF del Contrato de Construcción.
+|   |-- suministro_pdf.py ......... PDF del Contrato de Suministro e Instalación.
+|   |-- prestacion_de_servicios_pdf.py  PDF del Contrato de Prestación de Serv.
+|   |-- orden_servicio_pdf.py ..... PDF de la Orden de Servicio.
+|   |-- otrosi_pdf.py ............. PDF del Otrosí (modificación de contrato).
+|   |-- acta_inicio_pdf.py ........ PDF del Acta de Inicio.
+|   |-- suspension_pdf.py ......... PDF del Acta de Suspensión Temporal.
+|   |-- acta_liquidacion_pdf.py ... PDF del Acta de Liquidación Bilateral.
+|   |-- plantilla_word.py ......... Base común para las plantillas Word de
+|   |                               solicitud de datos.
+|   |-- plantilla_obra.py ......... Genera/lee la plantilla Word de Obra Civil
+|   |                               (descarga + extracción de datos).
+|   |-- plantilla_construccion.py . Plantilla Word de Construcción.
+|   |-- plantilla_suministro.py ... Plantilla Word de Suministro.
+|   |-- plantilla_prestacion.py ... Plantilla Word de Prestación.
+|   |-- plantilla_orden_servicio.py  Plantilla Word de Orden de Servicio.
+|
+|-- docx_generators/ ............. Generadores de documentos Word (python-docx).
+|   |-- acta_reinicio_docx.py ..... Acta de Reinicio de Contrato (.docx).
+|   |-- terminacion_docx.py ....... Acta/Notificación de Terminación (.docx).
+|
+|-- templates/ ................... Vistas HTML (Jinja2 + Bootstrap 5).
+|   |-- index.html ............... Menú/dashboard de tarjetas (punto de entrada)
+|   |                              + widget flotante de alerta de vencimientos.
+|   |-- tabla_contratos.html ..... Panel "Registro de Contratos": tabla dinámica
+|   |                              con semaforización, buscador, cambio de estado
+|   |                              por AJAX y botones de acción (PDF/edición).
+|   |-- form_obra.html ........... Formulario Contrato de Obra Civil.
+|   |-- form_construccion.html .... Formulario Contrato de Construcción.
+|   |-- form_suministro.html ...... Formulario Suministro e Instalación.
+|   |-- form_prestacion.html ...... Formulario Prestación de Servicios.
+|   |-- form_orden_servicio.html .. Formulario Orden de Servicio.
+|   |-- form_otrosi.html .......... Formulario Otrosí.
+|   |-- form_acta_inicio.html ..... Formulario Acta de Inicio.
+|   |-- form_suspension.html ...... Formulario Acta de Suspensión.
+|   |-- form_acta_liquidacion.html  Formulario Acta de Liquidación.
+|   |-- form_acta_reinicio.html ... Formulario Acta de Reinicio.
+|   |-- form_terminacion_contrato.html  Formulario Terminación de Contrato.
+|
+|-- static/ ...................... Recursos estáticos.
+|   |-- style.css ................ Hoja de estilos corporativa.
+|   |-- logo_ingeurbanismo.jpg .... Logo usado en web y documentos.
+|
+|-- pdfs/ ........................ Salida: PDFs generados (Contrato_*, Otrosi_*,
+|                                  Acta_Inicio_*, Suspensión_contrato_*,
+|                                  Acta_Liquidacion_*).
+|-- actas_word/ .................. Salida: documentos Word generados
+|                                  (Acta_Reinicio_*.docx, Terminacion_*.docx).
+|
+|-- Documentos/ .................. Minutas y plantillas Word/PDF de referencia
+|                                  (origen legal de los textos): actas de inicio,
+|                                  suspensión, liquidación, minuta de
+|                                  construcción, orden de servicio, etc.
+|
+|-- venv/ ........................ Entorno virtual de Python (excluido del repo).
+
+2.3. CONVENCIONES DE NOMBRES DE ARCHIVO DE SALIDA
+-------------------------------------------------
+Cada documento se nombra con un prefijo fijo + el número de contrato normalizado
+(p. ej. 43.0 -> "43"):
+  - Contrato_Obra_<n>.pdf                 (Obra Civil)
+  - Contrato_Construccion_<n>.pdf         (Construcción)
+  - Contrato_Suministro_<n>.pdf           (Suministro e Instalación)
+  - Contrato_Prestacion_Servicios_<n>.pdf (Prestación de Servicios)
+  - Orden_Servicio_<n>.pdf                (Orden de Servicio)
+  - Otrosi_<n>_<k>.pdf                     (Otrosí número k del contrato n)
+  - Acta_Inicio_<n>.pdf
+  - Suspensión_contrato_<n>.pdf
+  - Acta_Liquidacion_<n>.pdf
+  - Acta_Reinicio_<n>.docx  /  Terminacion_Contrato_<n>.docx
+
+
+================================================================================
+ 3. STACK TECNOLÓGICO, HERRAMIENTAS Y DEPENDENCIAS
+================================================================================
+
+3.1. LENGUAJE Y ENTORNO
+-----------------------
+  - Lenguaje : Python 3 (probado con 3.13; README indica 3.10+).
+  - SO base  : Windows (lanzador .bat, rutas y guías en PowerShell).
+  - Servidor : servidor de desarrollo de Flask (app.run(debug=True)),
+               por defecto en http://127.0.0.1:5000.
+
+3.2. BACKEND Y FRAMEWORK
+------------------------
+  - Flask (>=3.0) ....... Framework web: ruteo, request/response, render de
+                          plantillas Jinja2, send_file/send_from_directory,
+                          redirect/url_for, respuestas JSON (AJAX).
+
+3.3. PROCESAMIENTO DE DATOS Y DOCUMENTOS
+----------------------------------------
+  - pandas (>=2.0) ...... Lectura/escritura del Excel y manipulación de filas
+                          (read_excel, to_excel, concat, máscaras booleanas).
+  - openpyxl (>=3.1) .... Motor subyacente de pandas para .xlsx.
+  - reportlab (>=4.0) ... Generación de PDF por canvas de bajo nivel, con un
+                          tema propio (pdf_theme.py) que unifica el diseño.
+  - python-docx (>=1.1) . Generación de documentos Word (.docx) editables y de
+                          las plantillas de solicitud de datos.
+
+3.4. INTEGRACIÓN EXTERNA (OPCIONAL)
+-----------------------------------
+  - gspread (>=6.0) + google-auth (>=2.28)
+      Sincronización con Google Sheets mediante una CUENTA DE SERVICIO.
+      Integración con "degradación elegante": si falta la librería o el archivo
+      'credentials.json', la app sigue funcionando en local y solo omite la
+      sincronización (imprime un aviso; nunca produce error 500).
+      Configuración por variables de entorno:
+        GOOGLE_SYNC_ENABLED      (1 activa / 0 desactiva; por defecto activa)
+        GOOGLE_CREDENTIALS_FILE  (ruta al JSON; por defecto ./credentials.json)
+        GOOGLE_SHEET_ID          (ID de la hoja; prioritario si se define)
+        GOOGLE_SHEET_NAME        (por defecto "Contratos Ingeurbanismo")
+        GOOGLE_WORKSHEET         (pestaña; por defecto "Contratos")
+      Requiere habilitar Google Sheets API y Google Drive API, y compartir la
+      hoja con el correo de la cuenta de servicio (ver GOOGLE_SHEETS_SETUP.md).
+
+3.5. INTERFAZ DE USUARIO (FRONTEND)
+-----------------------------------
+  - HTML5 + Jinja2 ...... Plantillas renderizadas en el servidor.
+  - Bootstrap 5.3.2 ..... Framework CSS (vía CDN).
+  - Bootstrap Icons 1.11.3  Iconografía (vía CDN).
+  - CSS3 propio ......... static/style.css (identidad corporativa).
+  - JavaScript (vanilla)  Autocompletado de formularios (fillFields()),
+                          buscador de la tabla, cambio de estado por fetch/AJAX
+                          y modal de alertas. Sin frameworks JS.
+  NOTA: Bootstrap y los iconos se cargan desde CDN -> requieren conexión a
+  Internet para verse correctamente; la generación de documentos NO depende de
+  Internet (salvo la sincronización con Google Sheets).
+
+3.6. DEPENDENCIAS DECLARADAS (requirements.txt)
+-----------------------------------------------
+  Flask>=3.0 | pandas>=2.0 | openpyxl>=3.1 | reportlab>=4.0 |
+  python-docx>=1.1 | gspread>=6.0 | google-auth>=2.28
+
+
+================================================================================
+ 4. CATÁLOGO DETALLADO DE FUNCIONALIDADES Y MÓDULOS
+================================================================================
+
+Convención: "GET /ruta" muestra el formulario; "POST /create_*" procesa el envío.
+
+4.1. CREACIÓN DE CONTRATOS BASE (salida PDF)
+--------------------------------------------
+Tipos y rutas:
+  - Obra Civil .............. GET /contrato/obra              POST /create_obra
+  - Construcción ............ GET /contrato/construccion      POST /create_construccion
+  - Suministro e Instalación  GET /contrato/suministro_instalacion  POST /create_suministro
+  - Prestación de Servicios . GET /contrato/prestacion        POST /create_prestacion
+  - Orden de Servicio ....... GET /contrato/orden_servicio    POST /create_orden_servicio
+
+Flujo paso a paso (idéntico en estructura para los cinco):
+  (1) El usuario diligencia el formulario con los datos de las partes, el objeto,
+      valores, plazos, fechas, pólizas/garantías y observaciones.
+  (2) El POST ejecuta datos = request.form.to_dict() y añade:
+        datos['tipo_contrato'] = <tipo>
+        datos['contract_status'] = "Sin iniciar"  (estado inicial por defecto).
+  (3) Se genera el PDF llamando al generador correspondiente, que recibe los
+      montos como número crudo y los convierte internamente a cifra + letras.
+  (4) Para el Excel, los campos monetarios se guardan ya formateados con
+      formatear_moneda() (p. ej. "$ 250.000.000 (DOSCIENTOS ... M/CTE)").
+  (5) Se añade la fila al Excel (concat) y se reordenan las columnas de fecha
+      (start_date, end_date, acta_inicio_date) justo tras 'contract_time'.
+  (6) Se escribe contracts.xlsx y se sincroniza con Google Sheets.
+  (7) redirect a "/".
+
+Campos monetarios formateados por tipo (se guardan en letras en el Excel):
+  - Obra Civil / Suministro / Prestación : value, advance_value
+  - Construcción : value, value_per_m2, advance_value, monthly_payment
+  - Orden de Servicio : value
+
+4.2. AUTO-RELLENADO DESDE PLANTILLA WORD (Obra, Construcción, Suministro,
+     Prestación y Orden de Servicio)
+------------------------------------------------------------------------
+Objetivo: permitir diligenciar el contrato fuera de línea en Word y luego
+pre-cargar el formulario web sin re-digitar.
+  (a) DESCARGA DE PLANTILLA:
+      GET /descargar_plantilla_<tipo>  genera EN MEMORIA un .docx con los campos
+      oficiales (definidos en pdf_generators/plantilla_<tipo>.py) y lo entrega
+      para descarga. La plantilla SIEMPRE refleja los campos exactos del
+      formulario correspondiente.
+  (b) CARGA DEL WORD DILIGENCIADO:
+      POST /cargar_word_<tipo>  recibe el .docx, extrae los datos con
+      extraer_datos_<tipo>() y RE-RENDERIZA el formulario ya pre-llenado.
+      IMPORTANTE: este paso NO guarda nada en Excel ni genera el PDF; solo
+      precarga. El usuario revisa/corrige y luego pulsa "Generar Contrato PDF".
+      Manejo de errores robusto: archivo ausente, extensión incorrecta, falta
+      de python-docx o documento sin datos -> se informa con mensaje y categoría
+      (success/warning/danger), nunca con un error 500.
+
+4.3. OTROSÍ (modificación de un contrato existente, salida PDF)
+--------------------------------------------------------------
+  Ruta: GET /contrato/otrosi   POST /create_otrosi
+  - Se selecciona el número de contrato existente y se completan: objeto, valor,
+    duración, observaciones y un indicador "¿adiciona valor?" (si/no).
+  - Si NO adiciona valor, se registra la leyenda "No se adicionó valor a este
+    otrosí."; si adiciona, el valor se formatea a cifra + letras.
+  - NUMERACIÓN AUTOMÁTICA: cada otrosí recibe el siguiente consecutivo del
+    contrato (1, 2, 3, ...) y vive en columnas numeradas propias
+    (objeto_otrosi_<k>, valor_otrosi_<k>, duracion_otrosi_<k>,
+    observaciones_otrosi_<k>, adiciona_valor_otrosi_<k>, fecha_otrosi_<k>),
+    preservando el HISTORIAL completo sin sobrescribir otrosíes anteriores.
+  - Se genera pdfs/Otrosi_<n>_<k>.pdf y se actualiza el Excel + Google Sheets.
+
+4.4. MÓDULOS JURÍDICOS Y DE ACTAS
+---------------------------------
+Todos parten de un contrato existente, cargan la lista de contratos en el
+formulario y autocompletan los datos del contrato original vía JavaScript.
+
+  (A) ACTA DE INICIO (PDF)
+      Ruta: GET /contrato/acta_inicio   POST /create_acta_inicio
+      - Genera pdfs/Acta_Inicio_<n>.pdf.
+      - ANCLA la vigencia del contrato a las fechas del acta: actualiza
+        start_date y end_date con la fecha de iniciación/terminación del acta y
+        registra 'acta_inicio_date'.
+
+  (B) ACTA DE SUSPENSIÓN TEMPORAL (PDF)
+      Ruta: GET /contrato/suspension   POST /create_suspension
+      - El formulario autocompleta contratante, contratista, objeto, ciudad,
+        valor y fechas originales (más campos ocultos: NIT, representantes
+        legales) desde el contrato; el usuario diligencia lo nuevo: valor
+        ejecutado, % de avance, fecha de inicio y fin de la suspensión y motivo.
+      - Genera pdfs/Suspensión_contrato_<n>.pdf (minuta con párrafos de
+        apertura, tabla de información, 5 cláusulas y firmas).
+      - Registra/crea las columnas: suspension_inicio, suspension_fin,
+        valor_ejecutado (formateado), porcentaje_avance, motivo_suspension.
+      - Deja el contrato en estado "Suspendido".
+
+  (C) ACTA DE REINICIO (WORD .docx)
+      Ruta: GET /acta_reinicio   POST /create_acta_reinicio
+      - Genera actas_word/Acta_Reinicio_<n>.docx (logo, bloque de información,
+        tres cláusulas jurídicas y firmas) y lo ENTREGA para descarga directa.
+      - Concatena fechas al historial en 'fecha_suspension' y 'fecha_reinicio'
+        (sin duplicar) y deja el contrato en estado "Activo".
+
+  (D) TERMINACIÓN DE CONTRATO (WORD .docx)
+      Ruta: GET /terminacion_contrato   POST /create_terminacion_contrato
+      - Genera actas_word/Terminacion_Contrato_<n>.docx y lo entrega para
+        descarga.
+      - Registra 'fecha_terminacion' y 'motivo_terminacion' y deja el contrato
+        en estado "Finalizado".
+
+  (E) ACTA DE LIQUIDACIÓN BILATERAL (PDF)
+      Ruta: GET /contrato/acta_liquidacion   POST /create_acta_liquidacion
+      - Genera pdfs/Acta_Liquidacion_<n>.pdf.
+      - Registra en 'acta_liquidacion' la fecha de emisión (YYYY-MM-DD) y deja
+        el contrato en estado "Liquidado".
+
+4.5. EDICIÓN DE CONTRATOS EXISTENTES
+------------------------------------
+  Ruta: GET/POST /editar_contrato/<contract_number>
+  - GET: pre-llena el formulario del tipo correspondiente con los datos de la
+    fila (fechas normalizadas a YYYY-MM-DD y montos des-formateados a número).
+  - POST: actualiza SOLO las columnas presentes en el formulario (conserva el
+    resto de la fila y el estado actual), REGENERA el PDF y re-guarda el Excel.
+  - Editable únicamente para los 5 tipos de contrato base (no para actas).
+
+4.6. PANEL DE REGISTRO DE CONTRATOS (tabla_contratos.html)
+----------------------------------------------------------
+  Ruta: GET /tabla_contratos
+  - Tabla dinámica construida a partir de contracts.xlsx. Encabezados
+    traducidos a español mediante el mapeo COLUMN_LABELS (traducción SOLO
+    visual; no altera las claves internas del Excel).
+  - COLUMNAS DINÁMICAS: la tabla se adapta a las columnas existentes. Las
+    columnas crudas del historial de otrosíes se OCULTAN y se consolidan en una
+    única columna "Otrosíes" (con contador y enlaces al PDF de cada uno).
+  - SEMAFORIZACIÓN VISUAL por fila (función _clase_fila_semaforo), por prioridad:
+      * Azul  (fila-suspendida)  : estado "Suspendido".
+      * Rojo  (fila-vencida)     : no suspendido y YA vencido (hoy >= fin).
+      * Ámbar (fila-por-vencer)  : no suspendido y faltan de 1 a 10 días.
+      * Normal                   : resto / sin fecha válida.
+      Los contratos "Finalizado"/"Liquidado" no generan alerta de vencimiento.
+  - GESTIÓN DE ESTADO EN LÍNEA: cada fila tiene un <select> de estado que,
+    al cambiar, llama por AJAX a POST /update_contract_status (actualiza solo la
+    columna contract_status y resincroniza Sheets), con realimentación visual.
+  - TRAZABILIDAD / ACCIONES por fila: ver PDF del contrato, ver Acta de Inicio,
+    ver Acta de Suspensión, ver/generar Acta de Liquidación, ver cada Otrosí y
+    editar el contrato (los botones se habilitan según exista el archivo).
+  - BUSCADOR en vivo (JS) que filtra filas por texto (en la celda de estado
+    busca por el valor seleccionado).
+  - Botón "Sincronizar con Google Sheets" (GET /sync_sheets) para forzar el
+    volcado manual.
+
+4.7. SISTEMA DE ALERTAS TEMPRANAS ("Alerta vencimiento contratos")
+------------------------------------------------------------------
+  - Implementado con un context_processor (inject_alertas_vencimiento) que
+    expone a TODAS las plantillas la lista de contratos próximos a vencer y su
+    conteo, reutilizando la regla "fila-por-vencer" (activo, no suspendido/
+    finalizado/liquidado, con 1..10 días para la fecha de finalización).
+  - En index.html se muestra como un BOTÓN FLOTANTE (FAB) con badge de conteo
+    que abre un modal con la lista (número, fecha de contrato, contratista y
+    fecha de vencimiento con días restantes), ordenada por urgencia.
+  - Lectura segura del Excel: ante cualquier fallo devuelve lista vacía para no
+    romper el renderizado de ninguna página.
+
+4.8. EXPORTACIÓN DOCUMENTARIA Y VISUALIZACIÓN
+---------------------------------------------
+  - PDFs: se guardan en 'pdfs/' y se visualizan en línea (nueva pestaña) con
+    GET /ver_pdf/<filename>, que usa send_from_directory (previene path
+    traversal) y responde 404 controlado si el archivo no existe.
+  - Word: las actas de reinicio y terminación se generan en 'actas_word/' y se
+    entregan como descarga directa (send_file).
+  - Unificación visual: todos los PDF comparten pdf_theme.py (azul corporativo
+    #0B3D63, tablas de variables, barras de sección, firmas y pie
+    "(c) HEBITECH. Todos los derechos reservados.").
+  - Montos a letras: numero_letras.py realiza la conversión offline y
+    determinista; formatear_moneda() es idempotente (no altera textos que no
+    sean un monto numérico puro).
+
+4.9. SINCRONIZACIÓN CON GOOGLE SHEETS
+-------------------------------------
+  - Tras cada creación, edición o cambio de estado se llama a
+    sincronizar_google_sheets(), que REESCRIBE por completo la pestaña (clear +
+    update desde A1) con el contenido del Excel. Estrategia idempotente que
+    mantiene la hoja alineada.
+  - El orden de columnas enviado es FIJO (A..I) y debe coincidir con el Google
+    Apps Script del lado de la hoja (ver sección 5.4).
+
+
+================================================================================
+ 5. MODELO DE DATOS Y ALMACENAMIENTO
+================================================================================
+
+5.1. NATURALEZA DEL ALMACENAMIENTO
+----------------------------------
+  - No hay base de datos SQL. La persistencia es un ÚNICO archivo Excel:
+    'contracts.xlsx', en la raíz del proyecto. Cada contrato es UNA FILA.
+  - Lectura/escritura con pandas: pd.read_excel(...) y df.to_excel(..., index=
+    False), con openpyxl como motor.
+  - ESQUEMA EVOLUTIVO SIN MIGRACIONES: cuando una funcionalidad necesita una
+    columna que aún no existe (p. ej. suspension_inicio, suspension_fin,
+    acta_liquidacion, fecha_terminacion, columnas de otrosí numeradas), la app
+    la crea vacía al vuelo antes de escribir. Por eso el número total de
+    columnas puede variar con el uso.
+
+5.2. DIMENSIONES ACTUALES (al momento de la auditoría)
+------------------------------------------------------
+  - Filas (contratos registrados): 36
+  - Columnas: 54
+  (Observación: las columnas 'suspension_inicio'/'suspension_fin' aún NO estaban
+   presentes porque no se había registrado ninguna suspensión; se crean en la
+   primera. La tabla web ya las muestra vacías por diseño.)
+
+5.3. CATÁLOGO DE COLUMNAS (clave interna -> etiqueta visual en español)
+----------------------------------------------------------------------
+Nota: las claves internas están en inglés; la traducción a español es SOLO para
+la interfaz (diccionario COLUMN_LABELS). Tipo de dato: casi todo se almacena
+como TEXTO; las fechas como texto 'YYYY-MM-DD' (o Timestamp al releer) y los
+montos como TEXTO formateado "cifra + letras".
+
+  IDENTIFICACIÓN / NÚMERO
+    contract_number ............ Número de Contrato (clave lógica de búsqueda;
+                                 se normaliza 43.0 -> "43" para nombres/URLs).
+    contract_date .............. Fecha de Contrato (texto fecha).
+    tipo_contrato .............. Tipo de Contrato (Obra Civil, Construcción,
+                                 Suministro e Instalación, Prestación de
+                                 Servicios, Orden de Servicio).
+    contract_status ............ Estado del contrato (ver 5.5).
+
+  PARTES (CONTRATANTE)
+    employer_name, employer_nit, legal_representative,
+    legal_representative_id, employer_address, employer_email.
+
+  PARTES (CONTRATISTA)
+    contractor_name, contractor_id, legal_representative_contractor,
+    legal_representative_contractor_id, contractor_address,
+    contractor_phone, contractor_email.
+
+  OBJETO Y PROYECTO
+    contract_object ............ Objeto del Contrato (texto).
+    project_name ............... Nombre del Proyecto / Obra.
+    project_city ............... Ciudad del Proyecto / Lugar de Ejecución.
+
+  CONDICIONES ECONÓMICAS Y DE PLAZO
+    value ...................... Valor del Contrato (texto: cifra + letras).
+    advance_value .............. Valor del Anticipo (texto: cifra + letras).
+    payment_frequency .......... Forma de Pago.
+    contract_time .............. Duración del Contrato.
+    start_date ................. Fecha de Inicio (texto fecha).
+    end_date ................... Fecha de Finalización (texto fecha).
+    acta_inicio_date ........... Fecha de Acta de Inicio (texto fecha).
+    offer ...................... Oferta / Propuesta.
+    special_observations ....... Observaciones Especiales.
+    signature_date ............. Fecha de Firma (usada p. ej. en Prestación).
+    signing_city ............... Ciudad de Firma.
+
+  PÓLIZAS / GARANTÍAS
+    warranties_cum ............. Póliza de Cumplimiento.
+    warranties_ant ............. Póliza Buen Manejo del Anticipo.
+    warranties_amp_sal ......... Póliza Salarios y Prestaciones.
+    warranties_rce ............. Póliza Resp. Civil Extracontractual.
+    warranties_cal ............. Póliza de Calidad.
+    warranties_other ........... Otras Garantías.
+
+  ESPECÍFICAS DE CONSTRUCCIÓN
+    parcelacion, lote, area_m2, license_resolution, license_date,
+    license_authority, value_per_m2 (Valor por m2),
+    monthly_payment (Canon Mensual), num_installments (Número de Cuotas).
+
+  OTROSÍ (base + historial numerado dinámico)
+    objeto_otrosi, valor_otrosi, duracion_otrosi, observaciones_otrosi
+    (+ variantes numeradas _1, _2, ... y adiciona_valor_otrosi_<k>,
+     fecha_otrosi_<k>). Se consolidan en la columna visual "Otrosíes".
+
+  SUSPENSIÓN
+    suspension_inicio .......... Fecha Inicio Suspensión.
+    suspension_fin ............. Fecha Fin Suspensión.
+    valor_ejecutado ............ Valor Ejecutado a la Fecha (cifra + letras).
+    porcentaje_avance .......... % de Avance de Obra.
+    motivo_suspension .......... Motivo de la Suspensión.
+
+  REINICIO / TERMINACIÓN / LIQUIDACIÓN
+    fecha_suspension ........... Historial de fechas de suspensión (concatenado).
+    fecha_reinicio ............. Historial de fechas de reinicio (concatenado).
+    fecha_terminacion .......... Fecha de Terminación.
+    motivo_terminacion ......... Motivo de Terminación.
+    acta_liquidacion ........... Fecha de emisión del Acta de Liquidación.
+
+  COLUMNAS LEGADAS / DE CONTROL (presentes en el Excel actual)
+    Tipo, Número, Cliente ...... Restos de una versión anterior del esquema.
+    is_edit .................... Marca de control del formulario de edición que
+                                 quedó persistida en el Excel (no es un dato de
+                                 negocio; ver Anexo A).
+
+5.4. SINCRONIZACIÓN CON GOOGLE SHEETS (orden de columnas A..I)
+-------------------------------------------------------------
+La fila que se envía a la hoja respeta posiciones fijas (una columna reservada
+se envía vacía para preservar la alineación):
+    A: contract_number  -> "Número de Contrato"
+    B: employer_name    -> "Contratante"
+    C: contractor_name  -> "Contratista"
+    D: contract_object  -> "Objeto del Contrato"
+    E: contract_status  -> "Estado del Contrato"
+    F: project_name     -> "Proyecto / Obra"
+    G: (reservada, vacía)
+    H: end_date         -> "Fecha de Finalización" (normalizada a YYYY-MM-DD)
+    I: acta_liquidacion -> "Acta de Liquidación"
+La fila 1 es el encabezado; los datos inician en la fila 2.
+
+5.5. ESTADOS POSIBLES DE UN CONTRATO
+------------------------------------
+  CONTRACT_STATUSES = ["Activo", "Sin iniciar", "Finalizado", "Liquidado",
+                       "Suspendido"]
+  - Estado por defecto al crear: "Sin iniciar".
+  - Transiciones automáticas al generar documentos:
+      Acta de Suspensión -> "Suspendido"
+      Acta de Reinicio   -> "Activo"
+      Terminación        -> "Finalizado"
+      Acta de Liquidación-> "Liquidado"
+  - El estado también se puede cambiar manualmente desde la tabla (AJAX).
+
+
+================================================================================
+ 6. GUÍA RÁPIDA DE DESPLIEGUE Y OPERACIÓN
+================================================================================
+
+6.1. REQUISITOS PREVIOS
+-----------------------
+  - Windows con Python 3 instalado y en el PATH.
+  - Conexión a Internet (solo para que carguen Bootstrap/iconos desde CDN y,
+    si se usa, para la sincronización con Google Sheets).
+  - El logo debe existir (static/logo_ingeurbanismo.jpg) para la web y los docs.
+
+6.2. ARRANQUE RÁPIDO (recomendado, Windows)
+-------------------------------------------
+  - Doble clic en 'abir_contratos.bat'. El script:
+      (1) se ubica en su propia carpeta,
+      (2) crea el entorno virtual 'venv' si no existe,
+      (3) lo activa,
+      (4) ejecuta 'python app.py',
+      (5) espera unos segundos y abre http://127.0.0.1:5000 en el navegador.
+
+6.3. ARRANQUE MANUAL (PowerShell)
+---------------------------------
+  cd "C:\Users\hebii\Desktop\Contratos_Ingeurbanismo20"
+  python -m venv venv
+  .\venv\Scripts\Activate.ps1
+  pip install -r requirements.txt
+  python app.py
+  # Abrir http://127.0.0.1:5000
+
+  NOTA DE ENTORNO: en esta instalación las dependencias pueden estar en el
+  Python del sistema (no dentro de 'venv'); si tras activar el venv faltan
+  paquetes, ejecutar con el 'python' del sistema o reinstalar requirements.
+
+6.4. CARPETAS Y PLANTILLAS BASE NECESARIAS
+------------------------------------------
+  - 'pdfs/' y 'actas_word/' se crean automáticamente al generar documentos
+    (os.makedirs(exist_ok=True)); no es obligatorio crearlas a mano.
+  - 'templates/' y 'static/' deben acompañar siempre a app.py.
+  - 'contracts.xlsx' es la base de datos; si no existe, se crea al registrar el
+    primer contrato. Conservarlo es imprescindible para no perder el historial.
+  - 'Documentos/' contiene las minutas de referencia (origen legal del texto);
+    no es requerido en tiempo de ejecución, pero es la fuente de verdad jurídica.
+
+6.5. GOOGLE SHEETS (OPCIONAL)
+-----------------------------
+  - Instalar gspread + google-auth (incluidos en requirements.txt).
+  - Colocar 'credentials.json' (cuenta de servicio) en la raíz del proyecto.
+  - Habilitar Google Sheets API y Google Drive API en Google Cloud.
+  - Compartir la hoja con el correo de la cuenta de servicio como Editor.
+  - Definir, si se desea, GOOGLE_SHEET_ID (recomendado). Ver GOOGLE_SHEETS_SETUP.md.
+  - Para desactivar: GOOGLE_SYNC_ENABLED=0.
+
+6.6. RESPALDO Y MIGRACIÓN A OTRO EQUIPO
+---------------------------------------
+  - RESPALDO MÍNIMO INDISPENSABLE: 'contracts.xlsx' (datos) y, si se quieren
+    conservar los documentos ya emitidos, las carpetas 'pdfs/' y 'actas_word/'.
+  - Al estar 'contracts.xlsx', '*.pdf' y 'credentials.json' en .gitignore, un
+    'git clone' NO trae los datos ni los documentos: hay que copiarlos aparte.
+  - MIGRACIÓN: copiar toda la carpeta del proyecto (sin 'venv') al nuevo equipo,
+    recrear el entorno e instalar requirements.txt, y restaurar 'contracts.xlsx',
+    'pdfs/', 'actas_word/' y (si aplica) 'credentials.json'.
+  - CUIDADO CON EL BLOQUEO DE EXCEL: si 'contracts.xlsx' está abierto en Excel,
+    la escritura falla ("permission denied"); cerrarlo antes de operar.
+  - NO exponer el servidor de desarrollo (debug=True) a Internet; es para uso
+    local/intranet.
+
+
+================================================================================
+ ANEXO A. OBSERVACIONES TÉCNICAS DE LA AUDITORÍA (informativas)
+================================================================================
+Estas notas NO implican cambios aplicados; se documentan para referencia futura.
+
+  A.1  Columna 'is_edit' persistida: la marca de control del formulario de
+       edición aparece como columna en contracts.xlsx. Es un dato de UI que no
+       debería almacenarse (se descarta en el POST de edición, pero quedó una
+       columna histórica). No afecta el funcionamiento.
+
+  A.2  Columnas legadas 'Tipo', 'Número', 'Cliente': provienen de un esquema
+       anterior y conviven con las claves internas actuales; no las usa la
+       lógica vigente.
+
+  A.3  Montos almacenados como texto formateado: facilita la lectura directa del
+       Excel y el volcado a PDF, pero impide operaciones aritméticas directas
+       sobre esas columnas (por eso existen helpers que re-extraen el número).
+
+  A.4  Dependencia de CDN para Bootstrap/iconos: sin Internet la interfaz pierde
+       estilos, aunque la generación de documentos sigue funcionando.
+
+  A.5  Servidor de desarrollo con debug=True: adecuado para uso local; no apto
+       para producción expuesta.
+
+  A.6  Esquema evolutivo sin migración formal: robusto para un solo usuario,
+       pero el orden/numeración de columnas puede diferir entre instalaciones.
+
+================================================================================
+ FIN DEL DOCUMENTO
+================================================================================

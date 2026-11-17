@@ -1,66 +1,261 @@
+<!-- templates/tabla_contratos.html -->
 <!DOCTYPE html>
 <html lang="es">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Lista de Contratos - INGETECH</title>
-    <!-- Bootstrap 5 CDN -->
+    <title>Lista de Contratos - INGEURBANISMO</title>
+    <!-- Bootstrap 5 + Bootstrap Icons (CDN) -->
     <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/css/bootstrap.min.css" rel="stylesheet">
-    <!-- Estilos personalizados -->
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css" rel="stylesheet">
+    <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
     <style>
-        body {
-            background-color: #f8f9fa;
-        }
-        .container {
-            max-width: 95%;
-        }
-        .card-header {
-            background-color: #007bff;
-            color: white;
-        }
         .table-responsive {
-            max-height: 75vh;
+            max-height: 72vh;
         }
-        .table thead {
-            position: sticky;
-            top: 0;
-            z-index: 2;
-            background-color: #e9ecef;
+
+        /* ===== Semaforización por filas (Registro de Contratos) =====
+           Se usa 'box-shadow: none' para anular el overlay de 'table-striped'
+           de Bootstrap 5.3 y 'background-color !important' para fijar el color
+           de toda la fila (celda a celda), conservando texto y botones legibles. */
+        #contractsTable tr.fila-vencida > td {
+            background-color: #fde8e8 !important;
+            box-shadow: none !important;
+            color: #7a1f1f;
         }
+        #contractsTable tr.fila-vencida:hover > td {
+            background-color: #f8d0d0 !important;
+        }
+        #contractsTable tr.fila-por-vencer > td {
+            background-color: #fff3cd !important;
+            box-shadow: none !important;
+            color: #6b5300;
+        }
+        #contractsTable tr.fila-por-vencer:hover > td {
+            background-color: #ffe9a8 !important;
+        }
+        #contractsTable tr.fila-suspendida > td {
+            background-color: #dbeafe !important;
+            box-shadow: none !important;
+            color: #0b3d63;
+        }
+        #contractsTable tr.fila-suspendida:hover > td {
+            background-color: #c3dbfb !important;
+        }
+
+        /* Leyenda de colores */
+        .semaforo-legend {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 1rem;
+            align-items: center;
+            font-size: 0.85rem;
+            color: var(--color-muted, #5a6b7a);
+        }
+        .semaforo-legend .legend-item {
+            display: inline-flex;
+            align-items: center;
+            gap: 0.4rem;
+        }
+        .semaforo-legend .legend-chip {
+            width: 16px;
+            height: 16px;
+            border-radius: 4px;
+            border: 1px solid rgba(0, 0, 0, 0.12);
+            display: inline-block;
+        }
+        .semaforo-legend .chip-vencida { background-color: #fde8e8; }
+        .semaforo-legend .chip-por-vencer { background-color: #fff3cd; }
+        .semaforo-legend .chip-suspendida { background-color: #dbeafe; }
     </style>
 </head>
 <body>
 
+<!-- BARRA SUPERIOR EJECUTIVA -->
+<header class="exec-topbar">
+  <a class="brand" href="/"><i class="bi bi-buildings-fill"></i> INGEURBANISMO</a>
+  <nav class="topbar-links">
+    <a href="/"><i class="bi bi-grid-1x2"></i> Dashboard</a>
+    <a href="/tabla_contratos"><i class="bi bi-table"></i> Lista de Contratos</a>
+  </nav>
+</header>
+
 <div class="container my-4">
     <div class="card shadow-sm">
-        <div class="card-header">
-            <h2 class="mb-0">Registro de Contratos</h2>
+        <div class="card-header table-header">
+            <h2 class="mb-0"><i class="bi bi-collection"></i> Registro de Contratos</h2>
         </div>
         <div class="card-body">
-            <div class="d-flex justify-content-between mb-3">
-                <a href="/" class="btn btn-secondary">← Volver al Inicio</a>
-                <input type="text" id="searchInput" class="form-control w-50" placeholder="Buscar en la tabla...">
+            {% if mensaje %}
+                {% set _cat = categoria if categoria in ['success', 'warning', 'danger', 'info'] else 'success' %}
+                <div class="alert alert-{{ _cat }} alert-dismissible fade show" role="alert">
+                    <i class="bi {% if _cat == 'success' %}bi-check-circle-fill{% elif _cat == 'warning' %}bi-exclamation-triangle-fill{% elif _cat == 'danger' %}bi-x-circle-fill{% else %}bi-info-circle-fill{% endif %}"></i> {{ mensaje }}
+                    <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Cerrar"></button>
+                </div>
+            {% endif %}
+            <div class="d-flex justify-content-between align-items-center mb-3 gap-2 flex-wrap">
+                <div class="d-flex gap-2 flex-wrap">
+                    <a href="/" class="btn-ghost"><i class="bi bi-arrow-left"></i> Volver al Inicio</a>
+                    <a href="{{ url_for('sync_sheets') }}" class="btn btn-success"
+                       title="Fuerza el envío de todos los contratos a Google Sheets">
+                        <i class="bi bi-cloud-arrow-up"></i> Sincronizar con Google Sheets
+                    </a>
+                </div>
+                <div class="position-relative" style="min-width:220px;flex:1;max-width:420px;">
+                    <input type="text" id="searchInput" class="form-control" placeholder="Buscar en la tabla...">
+                </div>
             </div>
-            
+
+            <!-- Leyenda de semaforización por filas -->
+            <div class="semaforo-legend mb-3">
+                <span><i class="bi bi-info-circle"></i> Semáforo de vigencia:</span>
+                <span class="legend-item"><span class="legend-chip chip-vencida"></span> Contrato vencido</span>
+                <span class="legend-item"><span class="legend-chip chip-por-vencer"></span> Próximo a vencer (≤ 10 días)</span>
+                <span class="legend-item"><span class="legend-chip chip-suspendida"></span> Contrato suspendido</span>
+            </div>
+
             <!-- La tabla se renderiza aquí -->
             {% if data %}
                 <div class="table-responsive">
                     <table class="table table-bordered table-hover table-striped" id="contractsTable">
                         <thead class="table-dark">
                             <tr>
-                                <!-- Genera los encabezados de la tabla dinámicamente -->
+                                <!-- Encabezados traducidos a español (mapeo visual desde app.py);
+                                     si una columna no está en el mapeo, se muestra formateada por defecto. -->
                                 {% for header in data[0].keys() %}
-                                    <th>{{ header.replace('_', ' ').title() }}</th>
+                                    {% if header not in hidden_cols %}
+                                        <th>{{ labels.get(header, header.replace('_', ' ').title()) }}</th>
+                                    {% endif %}
                                 {% endfor %}
+                                <th class="text-center">Otrosíes</th>
+                                <th class="text-center">Contrato PDF</th>
+                                <th class="text-center">Modificación</th>
                             </tr>
                         </thead>
                         <tbody id="tableBody">
                             <!-- Genera las filas de la tabla dinámicamente -->
                             {% for row in data %}
-                                <tr>
-                                    {% for value in row.values() %}
-                                        <td>{{ value }}</td>
+                                {% set info = pdfs[loop.index0] %}
+                                <tr class="{{ info.row_class }}">
+
+                                    {% for key, value in row.items() %}
+                                        {% if key in hidden_cols %}{# Columnas de Otrosí consolidadas en la columna 'Otrosíes' #}
+                                        {% elif key == 'contract_status' %}
+                                            {% set current = value if value in estados else estado_default %}
+                                            <td class="status-cell">
+                                                <select class="form-select form-select-sm status-select"
+                                                        data-contract="{{ row['contract_number'] }}"
+                                                        onchange="updateStatus(this)">
+                                                    {% for estado in estados %}
+                                                        <option value="{{ estado }}" {% if estado == current %}selected{% endif %}>{{ estado }}</option>
+                                                    {% endfor %}
+                                                </select>
+                                            </td>
+                                        {% elif key == 'acta_inicio_date' %}
+                                            <td class="text-center">
+                                                {% if value %}{{ value }}<br>{% endif %}
+                                                {% if info.acta_exists %}
+                                                    <a href="{{ url_for('ver_pdf', filename=info.acta_filename) }}"
+                                                       target="_blank" rel="noopener"
+                                                       class="btn btn-sm btn-outline-primary"
+                                                       title="Abrir el Acta de Inicio en PDF">
+                                                        <i class="bi bi-file-earmark-pdf"></i> Ver acta
+                                                    </a>
+                                                {% elif not value %}
+                                                    <span class="text-muted">—</span>
+                                                {% endif %}
+                                            </td>
+                                        {% elif key == 'suspension_inicio' %}
+                                            <td class="text-center">
+                                                {% if value %}{{ value }}<br>{% endif %}
+                                                {% if info.susp_exists %}
+                                                    <a href="{{ url_for('ver_pdf', filename=info.susp_filename) }}"
+                                                       target="_blank" rel="noopener"
+                                                       class="btn btn-sm btn-outline-primary"
+                                                       title="Abrir el Acta de Suspensión en PDF">
+                                                        <i class="bi bi-file-earmark-pdf"></i> Ver acta
+                                                    </a>
+                                                {% elif not value %}
+                                                    <span class="text-muted">—</span>
+                                                {% endif %}
+                                            </td>
+                                        {% elif key == 'acta_liquidacion' %}
+                                            <td class="text-center">
+                                                {% if value %}{{ value }}<br>{% endif %}
+                                                {% if info.liq_exists %}
+                                                    <a href="{{ url_for('ver_pdf', filename=info.liq_filename) }}"
+                                                       target="_blank" rel="noopener"
+                                                       class="btn btn-sm btn-outline-primary"
+                                                       title="Abrir el Acta de Liquidación en PDF">
+                                                        <i class="bi bi-file-earmark-pdf"></i> Ver acta
+                                                    </a>
+                                                {% elif info.numero %}
+                                                    <a href="{{ url_for('acta_liquidacion_form') }}?contrato={{ info.numero }}"
+                                                       class="btn btn-sm btn-outline-success"
+                                                       title="Generar el Acta de Liquidación de este contrato">
+                                                        <i class="bi bi-file-earmark-plus"></i> Generar
+                                                    </a>
+                                                {% else %}
+                                                    <span class="text-muted">—</span>
+                                                {% endif %}
+                                            </td>
+                                        {% else %}
+                                            <td>{{ value }}</td>
+                                        {% endif %}
                                     {% endfor %}
+                                    <td class="text-center action-cell">
+                                        {% if info.otrosi_count and info.otrosi_count > 0 %}
+                                            <span class="badge bg-primary" title="Número de Otrosíes de este contrato">{{ info.otrosi_count }}</span>
+                                            <div class="d-flex flex-wrap gap-1 justify-content-center mt-1">
+                                                {% for ot in info.otrosi_items %}
+                                                    {% if ot.exists %}
+                                                        <a href="{{ url_for('ver_pdf', filename=ot.filename) }}"
+                                                           target="_blank" rel="noopener"
+                                                           class="btn btn-sm btn-outline-primary"
+                                                           title="Abrir el Otrosí No. {{ ot.num }} en PDF">
+                                                            <i class="bi bi-file-earmark-pdf"></i> Ver {{ ot.num }}
+                                                        </a>
+                                                    {% else %}
+                                                        <span class="btn btn-sm btn-outline-secondary disabled"
+                                                              title="El PDF del Otrosí No. {{ ot.num }} no está disponible">
+                                                            <i class="bi bi-file-earmark-x"></i> {{ ot.num }}
+                                                        </span>
+                                                    {% endif %}
+                                                {% endfor %}
+                                            </div>
+                                        {% else %}
+                                            <span class="text-muted">—</span>
+                                        {% endif %}
+                                    </td>
+                                    <td class="text-center action-cell">
+                                        {% if info.exists %}
+                                            <a href="{{ url_for('ver_pdf', filename=info.filename) }}"
+                                               target="_blank" rel="noopener"
+                                               class="btn btn-sm btn-outline-danger"
+                                               title="Abrir el contrato en PDF en una nueva pestaña">
+                                                <i class="bi bi-file-earmark-pdf"></i> Ver contrato
+                                            </a>
+                                        {% else %}
+                                            <span class="btn btn-sm btn-outline-secondary disabled"
+                                                  title="El PDF no se encuentra disponible">
+                                                <i class="bi bi-file-earmark-x"></i> No disponible
+                                            </span>
+                                        {% endif %}
+                                    </td>
+                                    <td class="text-center action-cell">
+                                        {% if info.editable %}
+                                            <a href="{{ url_for('editar_contrato', contract_number=info.numero) }}"
+                                               class="btn btn-sm btn-warning"
+                                               title="Modificar los datos de este contrato">
+                                                <i class="bi bi-pencil-square"></i> Editar
+                                            </a>
+                                        {% else %}
+                                            <span class="btn btn-sm btn-outline-secondary disabled"
+                                                  title="Contrato no editable">
+                                                <i class="bi bi-pencil"></i> —
+                                            </span>
+                                        {% endif %}
+                                    </td>
                                 </tr>
                             {% endfor %}
                         </tbody>
@@ -75,6 +270,9 @@
     </div>
 </div>
 
+<!-- Logo fijo inferior derecho -->
+<img class="fixed-logo" src="{{ url_for('static', filename='logo_ingeurbanismo.jpg') }}" alt="Logo Ingeurbanismo">
+
 <!-- Bootstrap JS Bundle -->
 <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/js/bootstrap.bundle.min.js"></script>
 
@@ -88,13 +286,70 @@
       let cells = rows[i].getElementsByTagName('td');
       let found = false;
       for (let j = 0; j < cells.length; j++) {
-        if (cells[j] && cells[j].textContent.toUpperCase().indexOf(filter) > -1) {
+        if (!cells[j]) continue;
+        // En la celda de estado se busca por el valor seleccionado, no por todo el <select>.
+        let sel = cells[j].querySelector('select');
+        let text = sel ? sel.value : cells[j].textContent;
+        if (text.toUpperCase().indexOf(filter) > -1) {
           found = true;
           break;
         }
       }
       rows[i].style.display = found ? "" : "none";
     }
+  });
+</script>
+
+<!-- Script para la gestión del Estado del Contrato -->
+<script>
+  const STATUS_CLASSES = {
+    'Activo': 'status-activo',
+    'Sin iniciar': 'status-sin-iniciar',
+    'Finalizado': 'status-finalizado',
+    'Liquidado': 'status-liquidado',
+    'Suspendido': 'status-suspendido'
+  };
+
+  function applyStatusColor(sel) {
+    Object.values(STATUS_CLASSES).forEach(c => sel.classList.remove(c));
+    const cls = STATUS_CLASSES[sel.value];
+    if (cls) sel.classList.add(cls);
+  }
+
+  function updateStatus(sel) {
+    applyStatusColor(sel);
+    const prev = sel.getAttribute('data-current') || sel.value;
+    const fd = new FormData();
+    fd.append('contract_number', sel.getAttribute('data-contract'));
+    fd.append('new_status', sel.value);
+    sel.disabled = true;
+    fetch('/update_contract_status', { method: 'POST', body: fd })
+      .then(r => r.json())
+      .then(d => {
+        if (d.ok) {
+          sel.setAttribute('data-current', sel.value);
+          sel.classList.add('status-saved');
+          setTimeout(() => sel.classList.remove('status-saved'), 900);
+        } else {
+          alert('No se pudo actualizar el estado: ' + (d.error || 'error desconocido'));
+          sel.value = prev;
+          applyStatusColor(sel);
+        }
+      })
+      .catch(() => {
+        alert('Error de conexión al actualizar el estado.');
+        sel.value = prev;
+        applyStatusColor(sel);
+      })
+      .finally(() => { sel.disabled = false; });
+  }
+
+  // Colorea cada menú según su valor guardado al cargar la página.
+  document.addEventListener('DOMContentLoaded', function () {
+    document.querySelectorAll('.status-select').forEach(function (sel) {
+      sel.setAttribute('data-current', sel.value);
+      applyStatusColor(sel);
+    });
   });
 </script>
 

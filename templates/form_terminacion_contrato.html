@@ -1,0 +1,249 @@
+<!-- templates/form_terminacion_contrato.html -->
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+  <title>Formulario: Terminación de Contrato</title>
+  <!-- Bootstrap 5 + Bootstrap Icons (CDN) -->
+  <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/css/bootstrap.min.css" rel="stylesheet">
+  <link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css" rel="stylesheet">
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+
+<!-- BARRA SUPERIOR EJECUTIVA -->
+<header class="exec-topbar">
+  <a class="brand" href="/"><i class="bi bi-buildings-fill"></i> INGEURBANISMO</a>
+  <nav class="topbar-links">
+    <a href="/"><i class="bi bi-grid-1x2"></i> Dashboard</a>
+    <a href="/tabla_contratos"><i class="bi bi-table"></i> Lista de Contratos</a>
+  </nav>
+</header>
+
+<div class="form-page">
+
+  <!-- ENCABEZADO DEL FORMULARIO -->
+  <div class="form-hero">
+    <span class="hero-ico"><i class="bi bi-x-octagon"></i></span>
+    <div>
+      <h1>Terminación de Contrato</h1>
+      <p>Seleccione un contrato existente para cargar sus datos, indique el motivo de terminación y genere el documento en Word (.docx).</p>
+    </div>
+  </div>
+
+  <form action="/create_terminacion_contrato" method="post" class="exec-form">
+
+    <!-- SECCIÓN: SELECCIÓN DE CONTRATO -->
+    <section class="form-section">
+      <div class="form-section-head">
+        <span class="section-num"><i class="bi bi-collection"></i></span>
+        <h2>Contrato Seleccionado</h2>
+      </div>
+      <div class="row g-3">
+        <div class="col-md-12">
+          <label for="contract_number" class="form-label">Seleccione el contrato:</label>
+          <select class="form-select" id="contract_number" name="contract_number" onchange="fillFields()" required>
+            <option value="">-- Selecciona un contrato --</option>
+            {% for contrato in contratos %}
+              <option value="{{ contrato.contract_number }}">
+                {{ contrato.contract_number }} - {{ contrato.employer_name }} ({{ contrato.tipo_contrato }})
+              </option>
+            {% endfor %}
+          </select>
+          <small class="text-muted">También puede ajustar manualmente cualquier dato autocompletado.</small>
+        </div>
+      </div>
+    </section>
+
+    <!-- SECCIÓN: DATOS DEL CONTRATO (AUTOCOMPLETADOS / EDITABLES) -->
+    <section class="form-section">
+      <div class="form-section-head">
+        <span class="section-num"><i class="bi bi-file-text"></i></span>
+        <h2>Datos del Contrato (autocompletados · editables)</h2>
+      </div>
+      <div class="row g-3">
+        <div class="col-md-6">
+          <label for="employer_name" class="form-label">Contratante:</label>
+          <input type="text" class="form-control" id="employer_name" name="employer_name" required>
+        </div>
+        <div class="col-md-6">
+          <label for="employer_nit" class="form-label">NIT / C.C. del Contratante:</label>
+          <input type="text" class="form-control" id="employer_nit" name="employer_nit" required>
+        </div>
+        <div class="col-md-6">
+          <label for="contractor_name" class="form-label">Contratista:</label>
+          <input type="text" class="form-control" id="contractor_name" name="contractor_name" required>
+        </div>
+        <div class="col-md-6">
+          <label for="contractor_id" class="form-label">NIT / C.C. del Contratista:</label>
+          <input type="text" class="form-control" id="contractor_id" name="contractor_id" required>
+        </div>
+        <div class="col-md-12">
+          <label for="contract_object" class="form-label">Objeto del Contrato:</label>
+          <textarea class="form-control" id="contract_object" name="contract_object" rows="2" required></textarea>
+        </div>
+        <div class="col-md-6">
+          <label for="value" class="form-label">Valor del Contrato (solo números):</label>
+          <input type="number" min="0" step="1" class="form-control" id="value" name="value" placeholder="Ej: 250000000" required>
+          <small class="text-muted">Se mostrará formateado en moneda y letras en el documento.</small>
+        </div>
+        <div class="col-md-6">
+          <label for="contract_time" class="form-label">Tiempo / Plazo Original del Contrato:</label>
+          <input type="text" class="form-control" id="contract_time" name="contract_time" placeholder="Ej: Ocho (8) meses" required>
+        </div>
+        <div class="col-md-6">
+          <label for="project_city" class="form-label">Ciudad / Lugar de Ejecución:</label>
+          <input type="text" class="form-control" id="project_city" name="project_city" required>
+        </div>
+        <div class="col-md-6">
+          <label for="fecha_terminacion" class="form-label">Fecha de Terminación del Contrato:</label>
+          <input type="date" class="form-control" id="fecha_terminacion" name="fecha_terminacion" required>
+        </div>
+      </div>
+
+      <!-- Campos autocompletados que viajan ocultos para componer las firmas del documento -->
+      <input type="hidden" id="legal_representative" name="legal_representative">
+      <input type="hidden" id="legal_representative_id" name="legal_representative_id">
+      <input type="hidden" id="legal_representative_contractor" name="legal_representative_contractor">
+      <input type="hidden" id="legal_representative_contractor_id" name="legal_representative_contractor_id">
+    </section>
+
+    <!-- SECCIÓN: HISTORIALES -->
+    <section class="form-section">
+      <div class="form-section-head">
+        <span class="section-num"><i class="bi bi-clock-history"></i></span>
+        <h2>Historiales del Contrato</h2>
+      </div>
+      <div class="row g-3">
+        <div class="col-md-12">
+          <label for="historial_suspensiones" class="form-label">Historial de Suspensiones:</label>
+          <textarea class="form-control" id="historial_suspensiones" name="historial_suspensiones" rows="3"
+                    placeholder="Detalle las suspensiones previas (fechas y motivos)."></textarea>
+        </div>
+        <div class="col-md-12">
+          <label for="historial_reinicios" class="form-label">Historial de Reinicios:</label>
+          <textarea class="form-control" id="historial_reinicios" name="historial_reinicios" rows="3"
+                    placeholder="Detalle los reinicios previos (fechas)."></textarea>
+        </div>
+        <div class="col-md-12">
+          <label for="historico_otrosies" class="form-label">Histórico de Otrosíes:</label>
+          <textarea class="form-control" id="historico_otrosies" name="historico_otrosies" rows="3"
+                    placeholder="Detalle las modificaciones / otrosíes previos (número, fecha y objeto)."></textarea>
+        </div>
+      </div>
+    </section>
+
+    <!-- SECCIÓN: MOTIVO DE TERMINACIÓN -->
+    <section class="form-section">
+      <div class="form-section-head">
+        <span class="section-num"><i class="bi bi-x-octagon"></i></span>
+        <h2>Motivo de Terminación</h2>
+      </div>
+      <div class="row g-3">
+        <div class="col-md-12">
+          <label for="motivo_terminacion" class="form-label">Seleccione el motivo:</label>
+          <select class="form-select" id="motivo_terminacion" name="motivo_terminacion" onchange="toggleDescripcion()" required>
+            <option value="">-- Selecciona un motivo --</option>
+            <option value="Terminar el contrato por incumplimiento del contratista">Terminar el contrato por incumplimiento del contratista</option>
+            <option value="Terminar el contrato por finalización del tiempo">Terminar el contrato por finalización del tiempo</option>
+            <option value="Otro motivo">Otro motivo</option>
+          </select>
+        </div>
+        <div class="col-md-12" id="descripcion_wrap" style="display:none;">
+          <label for="descripcion_motivo" class="form-label">Describa los motivos de la terminación (máximo 5 renglones):</label>
+          <textarea class="form-control" id="descripcion_motivo" name="descripcion_motivo" rows="5" maxlength="700"
+                    placeholder="Describa los hechos y motivos específicos que fundamentan la terminación."></textarea>
+        </div>
+      </div>
+    </section>
+
+    <!-- BARRA DE ACCIONES -->
+    <div class="form-actions">
+      <a href="/" class="btn-ghost"><i class="bi bi-arrow-left"></i> Volver al Menú</a>
+      <button type="submit" class="btn-generate"><i class="bi bi-file-earmark-word"></i> Generar Terminación de Contrato (Word)</button>
+    </div>
+
+  </form>
+</div>
+
+<!-- Logo fijo inferior derecho -->
+<img class="fixed-logo" src="{{ url_for('static', filename='logo_ingeurbanismo.jpg') }}" alt="Logo Ingeurbanismo">
+
+<!-- Bootstrap JS Bundle -->
+<script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/js/bootstrap.bundle.min.js"></script>
+
+<script>
+  // Datos de los contratos disponibles (inyectados por el servidor).
+  const contratos = {{ contratos|tojson }};
+
+  function isoDate(val) {
+    if (!val) return '';
+    const m = String(val).match(/(\d{4}-\d{2}-\d{2})/);
+    return m ? m[1] : '';
+  }
+
+  function montoANumero(val) {
+    let mejor = '';
+    const cands = String(val || '').match(/\d[\d.,]*/g) || [];
+    for (const cand of cands) {
+      const d = cand.replace(/[^0-9]/g, '');
+      if (d.length > mejor.length) mejor = d;
+    }
+    return mejor;
+  }
+
+  function setVal(id, value) {
+    const el = document.getElementById(id);
+    if (el) el.value = value != null ? value : '';
+  }
+
+  function fillFields() {
+    const select = document.getElementById('contract_number');
+    if (!select.value) return;
+    const c = contratos.find(x => String(x.contract_number) == String(select.value));
+    if (!c) return;
+
+    // Datos visibles del contrato original
+    setVal('employer_name', c.employer_name);
+    setVal('employer_nit', c.employer_nit);
+    setVal('contractor_name', c.contractor_name);
+    setVal('contractor_id', c.contractor_id);
+    setVal('contract_object', c.contract_object);
+    setVal('value', montoANumero(c.value));
+    setVal('contract_time', c.contract_time);
+    setVal('project_city', c.project_city);
+
+    // Historiales precargados desde las columnas existentes (si las hay)
+    const susp = c.fecha_suspension || c.suspension_inicio || '';
+    setVal('historial_suspensiones', susp ? ('Suspensiones registradas: ' + susp) : '');
+    setVal('historial_reinicios', c.fecha_reinicio ? ('Reinicios registrados: ' + c.fecha_reinicio) : '');
+
+    // Datos ocultos usados por el bloque de firmas
+    setVal('legal_representative', c.legal_representative);
+    setVal('legal_representative_id', c.legal_representative_id);
+    setVal('legal_representative_contractor', c.legal_representative_contractor);
+    setVal('legal_representative_contractor_id', c.legal_representative_contractor_id);
+  }
+
+  // Muestra/oculta el campo de descripción según el motivo elegido.
+  function toggleDescripcion() {
+    const motivo = document.getElementById('motivo_terminacion').value;
+    const wrap = document.getElementById('descripcion_wrap');
+    const area = document.getElementById('descripcion_motivo');
+    const requiereDesc = (
+      motivo === 'Terminar el contrato por incumplimiento del contratista' ||
+      motivo === 'Otro motivo'
+    );
+    wrap.style.display = requiereDesc ? '' : 'none';
+    // Solo se exige la descripción cuando el campo está visible.
+    if (requiereDesc) {
+      area.setAttribute('required', 'required');
+    } else {
+      area.removeAttribute('required');
+      area.value = '';
+    }
+  }
+</script>
+</body>
+</html>
