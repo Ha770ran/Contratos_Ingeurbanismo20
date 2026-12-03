@@ -22,6 +22,48 @@ from pdf_generators.pdf_theme import (
 from pdf_generators.numero_letras import formatear_moneda
 
 
+# ---------------------------------------------------------------------------
+# Cláusula Décima Tercera (Garantías): textos jurídicos estándar de la minuta.
+# Cada línea de cobertura usa el valor diligenciado por el usuario en el bloque
+# "Pólizas y Garantías"; si el campo viene vacío, se cae a estos textos estándar
+# para que la cláusula quede SIEMPRE jurídicamente completa.
+# ---------------------------------------------------------------------------
+_POLIZA_DEF_CUMPLIMIENTO = "Si, por el 20% valor del contrato, por el termino de duración del contrato."
+_POLIZA_DEF_ANTICIPO = "Si por el 100% valor del anticipo, por el termino de duración del contrato"
+_POLIZA_DEF_SALARIOS = (
+    "Si, por el 10% valor del contrato por el termino de duración del contrato y 3 años "
+    "más desde finalizado el contrato."
+)
+_POLIZA_DEF_RCE = (
+    "Si por el 20% valor del contrato por el tiempo del contrato y 2 meses mas finalizado "
+    "el contrato"
+)
+_POLIZA_DEF_CALIDAD = (
+    "Si, por el 20% valor del contrato por el tiempo de 2 años contados desde finalizado "
+    "el contrato"
+)
+# Texto FIJO de la cobertura "Otras": beneficiario (ROMBO ESCARLATA SAS) y agencia
+# (Blin Seguros Ltda.). Es contenido obligatorio: siempre debe aparecer.
+_POLIZA_OTRAS_FIJO = (
+    "EL CONTRATISTA constituirá a favor de ROMBO ESCARLATA SAS las siguientes pólizas con una "
+    "compañía de seguros legalmente autorizada para funcionar en Colombia bajo la matriz de "
+    "Grandes beneficiarios y aceptada por EL CONTRATANTE con su respectivo recibo de paz y "
+    "salvo, las pólizas se deberán emitir con la Agencia Blin Seguros Ltda."
+)
+# Valores que, escritos en "Otras Pólizas", se consideran "sin diligenciar".
+_OTRAS_SIN_VALOR = {"", "nan", "none", "no aplica", "n/a", "na"}
+
+
+def _texto_poliza(valor, por_defecto):
+    """Devuelve el texto de una cobertura: el valor diligenciado por el usuario si lo
+    hay, o el texto jurídico estándar ('por_defecto') cuando el campo viene vacío.
+
+    Evita 'None'/'nan' en el PDF (seguridad frente a None/KeyError en ReportLab).
+    """
+    s = ("" if valor is None else str(valor)).strip()
+    return s if s and s.lower() not in ("nan", "none") else por_defecto
+
+
 def generar_pdf_prestacion(datos):
     """
     Genera el PDF del Contrato de Prestación de Servicios Profesionales.
@@ -76,6 +118,8 @@ def generar_pdf_prestacion(datos):
         ("Póliza de Cumplimiento:", datos.get("warranties_cum", "")),
         ("Póliza de Calidad:", datos.get("warranties_cal", "")),
         ("Póliza de Anticipo:", datos.get("warranties_ant", "")),
+        ("Póliza de Amparo de Salarios y Prestaciones Sociales:", datos.get("warranties_amp_sal", "")),
+        ("Póliza de Responsabilidad Civil Extracontractual:", datos.get("warranties_rce", "")),
         ("Oferta:", datos.get("offer", "")),
         ("Observaciones Especiales:", datos.get("special_observations", "")),
     ]
@@ -118,9 +162,17 @@ def generar_pdf_prestacion(datos):
     end_date = datos.get("end_date", "[Fecha de finalización no especificada]")
     value = value_fmt or "[Valor no especificado]"
     payment_frequency = datos.get("payment_frequency", "[Forma de pago no especificada]")
-    warranties_cum = datos.get("warranties_cum", "No aplica")
-    warranties_cal = datos.get("warranties_cal", "No aplica")
-    warranties_ant = datos.get("warranties_ant", "No aplica")
+    # Coberturas de la Cláusula Décima Tercera: valor diligenciado o texto estándar de la minuta.
+    poliza_cumplimiento = _texto_poliza(datos.get("warranties_cum"), _POLIZA_DEF_CUMPLIMIENTO)
+    poliza_anticipo = _texto_poliza(datos.get("warranties_ant"), _POLIZA_DEF_ANTICIPO)
+    poliza_salarios = _texto_poliza(datos.get("warranties_amp_sal"), _POLIZA_DEF_SALARIOS)
+    poliza_rce = _texto_poliza(datos.get("warranties_rce"), _POLIZA_DEF_RCE)
+    poliza_calidad = _texto_poliza(datos.get("warranties_cal"), _POLIZA_DEF_CALIDAD)
+    # "Otras": texto fijo (beneficiario + agencia); se anexa el detalle del usuario solo si aporta algo.
+    _otras_extra = ("" if datos.get("warranties_other") is None else str(datos.get("warranties_other"))).strip()
+    poliza_otras = _POLIZA_OTRAS_FIJO
+    if _otras_extra and _otras_extra.lower() not in _OTRAS_SIN_VALOR:
+        poliza_otras = f"{_POLIZA_OTRAS_FIJO} Adicionalmente: {_otras_extra}."
     employer_address = datos.get("employer_address", "")
     employer_email = datos.get("employer_email", "")
     contractor_address = datos.get("contractor_address", "")
@@ -221,9 +273,39 @@ def generar_pdf_prestacion(datos):
         ),
         (
             "DÉCIMA TERCERA. GARANTÍAS.",
-            f"Si se exigieron pólizas, EL CONTRATISTA se obliga a constituir y mantener vigentes las "
-            f"siguientes garantías: Cumplimiento: {warranties_cum}; Calidad: {warranties_cal}; Anticipo: "
-            f"{warranties_ant}. Dichas pólizas deberán ser aprobadas por EL CONTRATANTE.",
+            f"En caso de que en la información general del presente contrato se solicite a EL "
+            f"CONTRATISTA constituir pólizas a favor de EL CONTRATANTE (Cumplimiento: "
+            f"{poliza_cumplimiento}; Anticipo: {poliza_anticipo}; Salarios: {poliza_salarios}; "
+            f"RCE: {poliza_rce}; Calidad: {poliza_calidad}; Otras: {poliza_otras}). La Garantía de "
+            f"Responsabilidad Civil deberá tener subamparos como: RC cruzada, Patronal, Vehículos "
+            f"propios y no propios, Contratistas y subcontratistas, Daño emergente y lucro "
+            f"cesante.<br/><br/>"
+            f"EL CONTRATISTA se compromete a:<br/>"
+            f"1. Para la emisión de las pólizas el CONTRATISTA, a través de la agencia Seguros BLIN "
+            f"SEGUROS LTDA, expedirá las pólizas bajo la mitigación de riesgos del CONTRATANTE de "
+            f"Grandes Beneficiarios; el CONTRATISTA hará entrega de los siguientes documentos "
+            f"requeridos para la expedición de las pólizas dentro de los tres (3) días hábiles "
+            f"siguientes contados a partir de la suscripción del contrato.<br/>"
+            f"2. Documentos requeridos para la expedición de las pólizas: EL CONTRATISTA hará "
+            f"entrega de los siguientes documentos dentro de los tres (3) días hábiles siguientes a "
+            f"la suscripción del contrato:<br/>"
+            f"<b>Persona Jurídica:</b> Formulario de conocimiento del cliente (Formulario SARLAFT); "
+            f"estados financieros actualizados de los dos (2) últimos años contables; certificado de "
+            f"cámara de comercio con vigencia no mayor a treinta (30) días; RUT; documento de "
+            f"identidad del representante legal; y récord de obras, cuando sea necesario.<br/>"
+            f"<b>Persona Natural:</b> Formulario de conocimiento del cliente (Formulario SARLAFT); "
+            f"declaración de renta del año anterior; certificado de cámara de comercio con vigencia "
+            f"no mayor a treinta (30) días; RUT; documento de identidad; y récord de obras.<br/><br/>"
+            f"La persona de contacto para la expedición de las pólizas es: Ansorena Orjuela Arango "
+            f"(gerenciagenerales@blinseguros.com, celular 310 891 8342) y Claudia Mejía "
+            f"(dirtecnico@blinseguros.com, celular 301 589 2626).<br/><br/>"
+            f"<b>PARÁGRAFO PRIMERO:</b> Las anteriores garantías están sujetas a la aprobación de EL "
+            f"CONTRATANTE, y se solicitará a la compañía de seguros respectiva que los plazos de "
+            f"vigencia se desplacen para su inicio desde la fecha de recibo a satisfacción, o desde "
+            f"la culminación de los trabajos, según lo exigido en esta cláusula.<br/><br/>"
+            f"<b>PARÁGRAFO SEGUNDO:</b> Será responsabilidad de EL CONTRATISTA ampliar y ajustar las "
+            f"garantías en caso de modificación al contrato, dando el aviso respectivo a la compañía "
+            f"de seguros correspondiente.",
         ),
         (
             "DÉCIMA CUARTA. TERMINACIÓN DEL CONTRATO.",

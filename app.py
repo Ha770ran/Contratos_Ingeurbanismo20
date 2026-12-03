@@ -15,6 +15,7 @@ from pdf_generators.construccion_pdf import generar_pdf_construccion
 from pdf_generators.suministro_pdf import generar_pdf_suministro
 from pdf_generators.prestacion_de_servicios_pdf import generar_pdf_prestacion
 from pdf_generators.orden_servicio_pdf import generar_pdf_orden_servicio
+from pdf_generators.transporte_pdf import generar_pdf_transporte
 from pdf_generators.otrosi_pdf import generar_pdf_otrosi
 from pdf_generators.acta_inicio_pdf import generar_pdf_acta_inicio
 from pdf_generators.suspension_pdf import generar_pdf_suspension
@@ -44,6 +45,11 @@ from pdf_generators.plantilla_prestacion import (
     generar_plantilla_prestacion,
     extraer_datos_prestacion,
     NOMBRE_PLANTILLA as PLANTILLA_PRESTACION_NOMBRE,
+)
+from pdf_generators.plantilla_transporte import (
+    generar_plantilla_transporte,
+    extraer_datos_transporte,
+    NOMBRE_PLANTILLA as PLANTILLA_TRANSPORTE_NOMBRE,
 )
 from docx_generators.acta_reinicio_docx import (
     generar_docx_acta_reinicio,
@@ -208,6 +214,7 @@ PDF_PREFIX_BY_TIPO = {
     "Suministro e Instalación": "Contrato_Suministro_",
     "Prestación de Servicios": "Contrato_Prestacion_Servicios_",
     "Orden de Servicio": "Orden_Servicio_",
+    "Transporte de Material": "Contrato_Transporte_",
 }
 
 
@@ -234,6 +241,7 @@ EDIT_FORM_BY_TIPO = {
     "Suministro e Instalación": "form_suministro.html",
     "Prestación de Servicios": "form_prestacion.html",
     "Orden de Servicio": "form_orden_servicio.html",
+    "Transporte de Material": "form_transporte.html",
 }
 
 # tipo_contrato -> función generadora del PDF (para regenerar al actualizar).
@@ -243,6 +251,7 @@ GEN_BY_TIPO = {
     "Suministro e Instalación": generar_pdf_suministro,
     "Prestación de Servicios": generar_pdf_prestacion,
     "Orden de Servicio": generar_pdf_orden_servicio,
+    "Transporte de Material": generar_pdf_transporte,
 }
 
 # Campos monetarios que cada tipo guarda formateados en el Excel (mismos que en los /create_*).
@@ -252,6 +261,7 @@ MONEY_FIELDS_BY_TIPO = {
     "Suministro e Instalación": ["value", "advance_value"],
     "Prestación de Servicios": ["value", "advance_value"],
     "Orden de Servicio": ["value"],
+    "Transporte de Material": ["value", "advance_value"],
 }
 
 # Campos de fecha (para normalizar a 'YYYY-MM-DD' en los <input type="date">).
@@ -410,6 +420,27 @@ COLUMN_LABELS = {
     "fecha_reinicio": "Fecha Reinicio",
     "fecha_terminacion": "Fecha Terminación",
     "motivo_terminacion": "Motivo de Terminación",
+    # --- Campos específicos del Contrato de Transporte de Material ---
+    "contract_year": "Año del Contrato",
+    "num_copies": "Número de Ejemplares",
+    "employer_domicile": "Domicilio Principal del Contratante",
+    "employer_city": "Ciudad de Notificación del Contratante",
+    "employer_phone": "Teléfono del Contratante",
+    "contractor_domicile": "Domicilio Principal del Transportador",
+    "contractor_contact": "Persona de Contacto (Transportador)",
+    "contractor_city": "Ciudad de Notificación del Transportador",
+    "framework_contract": "Contrato Marco de Origen",
+    "pickup_delivery_sites": "Sitios de Recogida y Entrega",
+    "bilateral_liquidation_term": "Plazo de Liquidación Bilateral",
+    "unilateral_liquidation_term": "Plazo de Liquidación Unilateral",
+    "billing_unit_iva": "Modalidad y Régimen de IVA",
+    "payment_term_days": "Plazo de Pago (tras radicación)",
+    "retention_guarantee": "Retegarantía",
+    "max_vehicle_age": "Antigüedad Máxima de Vehículos",
+    "delay_fine_rate": "Multa Diaria por Retraso",
+    "siso_maap_fine_rate": "Multas SISO / MAAP",
+    "penal_clause_rate": "Cláusula Penal (%)",
+    "contract_annexes": "Anexos del Contrato",
 }
 
 # Prefijo del PDF del Acta de Inicio (debe coincidir con el generador acta_inicio_pdf.py).
@@ -978,6 +1009,94 @@ def cargar_word_orden_servicio():
         prefill_cat="success",
     )
 
+@app.route("/contrato/transporte")
+def contrato_transporte_form():
+    return render_template("form_transporte.html")
+
+# --- PRE-LLENADO AUTOMÁTICO DESDE PLANTILLA WORD (solo Transporte de Material) ---
+
+@app.route("/descargar_plantilla_transporte")
+def descargar_plantilla_transporte():
+    """Genera y descarga la plantilla Word 'Solicitud_Contrato_Transporte_Material.docx'.
+
+    El documento se construye en memoria a partir de la lista de campos oficial
+    (pdf_generators/plantilla_transporte.py), de modo que SIEMPRE refleja los campos
+    exactos que exige el formulario de Transporte de Material.
+    """
+    try:
+        buffer = io.BytesIO()
+        generar_plantilla_transporte(buffer)
+        buffer.seek(0)
+        return send_file(
+            buffer,
+            as_attachment=True,
+            download_name=PLANTILLA_TRANSPORTE_NOMBRE,
+            mimetype="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        )
+    except ImportError:
+        return (
+            "No se pudo generar la plantilla: falta la librería 'python-docx' "
+            "(pip install -r requirements.txt).",
+            500,
+        )
+    except Exception as e:
+        return f"No se pudo generar la plantilla de Word: {e}", 500
+
+
+@app.route("/cargar_word_transporte", methods=["POST"])
+def cargar_word_transporte():
+    """Lee un .docx diligenciado y RE-RENDERIZA el formulario de Transporte pre-llenado.
+
+    IMPORTANTE: este endpoint NO guarda nada en 'contracts.xlsx' ni genera el PDF.
+    Solo extrae los datos del Word y los devuelve al formulario para que el usuario
+    los revise, corrija si hace falta y luego pulse "Generar Contrato PDF".
+    """
+    archivo = request.files.get("archivo_word")
+    if archivo is None or not archivo.filename:
+        return render_template(
+            "form_transporte.html",
+            prefill_msg="No se seleccionó ningún archivo. Elija un documento .docx y vuelva a intentarlo.",
+            prefill_cat="warning",
+        )
+    if not archivo.filename.lower().endswith(".docx"):
+        return render_template(
+            "form_transporte.html",
+            prefill_msg="El archivo debe tener formato Word (.docx). Descargue la plantilla y vuelva a intentarlo.",
+            prefill_cat="warning",
+        )
+
+    try:
+        datos = extraer_datos_transporte(archivo.stream)
+    except ImportError:
+        return render_template(
+            "form_transporte.html",
+            prefill_msg="No se pudo leer el Word: falta la librería 'python-docx' (pip install -r requirements.txt).",
+            prefill_cat="danger",
+        )
+    except Exception as e:
+        return render_template(
+            "form_transporte.html",
+            prefill_msg=f"No se pudo leer el archivo de Word. Verifique que use la plantilla oficial. Detalle: {e}",
+            prefill_cat="danger",
+        )
+
+    if not datos:
+        return render_template(
+            "form_transporte.html",
+            prefill_msg="No se encontraron datos diligenciados en el documento. "
+                        "Asegúrese de llenar la columna derecha de la tabla sin alterar la izquierda.",
+            prefill_cat="warning",
+        )
+
+    return render_template(
+        "form_transporte.html",
+        datos=datos,
+        prefill_msg=f"Se cargaron {len(datos)} campos desde el Word. "
+                    "Revise y corrija lo necesario; nada se ha guardado todavía. "
+                    "Pulse \"Generar Contrato PDF\" para registrar el contrato.",
+        prefill_cat="success",
+    )
+
 @app.route("/contrato/otrosi")
 def otrosi_form():
     # Leer el archivo Excel con los contratos
@@ -1412,6 +1531,36 @@ def create_orden_servicio():
     try:
         df_excel = pd.read_excel(excel_file) if os.path.exists(excel_file) else pd.DataFrame()
     except Exception as e: # Manejo de error si el excel está corrupto o no es un excel válido
+        print(f"Error leyendo el Excel: {e}. Se creará uno nuevo.")
+        df_excel = pd.DataFrame()
+
+    df_new_row = pd.DataFrame([datos])
+    df_final = pd.concat([df_excel, df_new_row], ignore_index=True)
+    # Ubicar 'start_date' y 'end_date' justo después de 'contract_time' (duración)
+    df_final = _reordenar_columnas_fechas(df_final)
+    df_final.to_excel(excel_file, index=False)
+    sincronizar_google_sheets()  # refleja el nuevo contrato en Google Sheets
+
+    return redirect("/")
+
+# contrato de transporte de material:
+
+@app.route("/create_transporte", methods=["POST"])
+def create_transporte():
+    datos = request.form.to_dict()
+    datos['tipo_contrato'] = 'Transporte de Material'  # Añadir tipo de contrato
+    datos['contract_status'] = DEFAULT_CONTRACT_STATUS  # Estado inicial del contrato
+    generar_pdf_transporte(datos)  # el PDF formatea internamente los montos numéricos a letras
+
+    # Guardar en Excel la versión formateada (cifra + letras) de los montos
+    datos['value'] = formatear_moneda(datos.get('value', ''))
+    datos['advance_value'] = formatear_moneda(datos.get('advance_value', ''))
+
+    # Lógica para guardar en Excel
+    excel_file = "contracts.xlsx"
+    try:
+        df_excel = pd.read_excel(excel_file) if os.path.exists(excel_file) else pd.DataFrame()
+    except Exception as e:  # Manejo de error si el excel está corrupto o no es un excel válido
         print(f"Error leyendo el Excel: {e}. Se creará uno nuevo.")
         df_excel = pd.DataFrame()
 

@@ -1,0 +1,388 @@
+<!-- templates/form_transporte.html -->
+{% set datos = datos|default({}) %}
+{% set is_edit = is_edit|default(false) %}
+{% set form_action = form_action|default('/create_transporte') %}
+{% set prefill_msg = prefill_msg|default('') %}
+{% set prefill_cat = prefill_cat|default('info') %}
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+  <title>Formulario: Contrato de Transporte de Material</title>
+  <!-- Bootstrap 5 + Bootstrap Icons (CDN) -->
+  <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/css/bootstrap.min.css" rel="stylesheet">
+  <link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css" rel="stylesheet">
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+
+<!-- BARRA SUPERIOR EJECUTIVA -->
+<header class="exec-topbar">
+  <a class="brand" href="/"><i class="bi bi-buildings-fill"></i> INGEURBANISMO</a>
+  <nav class="topbar-links">
+    <a href="/"><i class="bi bi-grid-1x2"></i> Dashboard</a>
+    <a href="/tabla_contratos"><i class="bi bi-table"></i> Lista de Contratos</a>
+  </nav>
+</header>
+
+<div class="form-page">
+
+  <!-- ENCABEZADO DEL FORMULARIO -->
+  <div class="form-hero">
+    <span class="hero-ico"><i class="bi bi-truck"></i></span>
+    <div>
+      <h1>Contrato de Transporte de Material{% if is_edit %} <span class="edit-badge"><i class="bi bi-pencil-square"></i> Modificando</span>{% endif %}</h1>
+      <p>{% if is_edit %}Actualice la información y regenere el contrato en PDF.{% else %}Complete la información para generar el contrato en PDF y registrarlo en el sistema.{% endif %}</p>
+    </div>
+  </div>
+
+  {% if prefill_msg %}
+    {% set _cat = prefill_cat if prefill_cat in ['success', 'warning', 'danger', 'info'] else 'info' %}
+    <div class="alert alert-{{ _cat }} alert-dismissible fade show" role="alert">
+      <i class="bi {% if _cat == 'success' %}bi-check-circle-fill{% elif _cat == 'warning' %}bi-exclamation-triangle-fill{% elif _cat == 'danger' %}bi-x-circle-fill{% else %}bi-info-circle-fill{% endif %}"></i>
+      {{ prefill_msg }}
+      <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Cerrar"></button>
+    </div>
+  {% endif %}
+
+  {% if not is_edit %}
+  <!-- SECCIÓN: PRE-LLENADO AUTOMÁTICO DESDE PLANTILLA WORD (primera opción) -->
+  <section class="form-section prefill-card">
+    <div class="form-section-head">
+      <span class="section-num"><i class="bi bi-file-earmark-word"></i></span>
+      <h2>Pre-llenar desde plantilla Word <span class="prefill-badge">Opcional</span></h2>
+    </div>
+    <p class="prefill-help">
+      ¿Prefiere diligenciar los datos en Word? <strong>Paso 1:</strong> descargue la plantilla y
+      complétela. <strong>Paso 2:</strong> cárguela aquí para rellenar el formulario automáticamente.
+      No se guardará nada hasta que usted pulse <em>"Generar Contrato PDF"</em>.
+    </p>
+    <div class="row g-3 align-items-end">
+      <div class="col-md-5">
+        <label class="form-label">Paso 1 · Plantilla vacía</label>
+        <a href="{{ url_for('descargar_plantilla_transporte') }}" class="btn btn-outline-primary w-100">
+          <i class="bi bi-download"></i> Descargar plantilla Word
+        </a>
+      </div>
+      <div class="col-md-7">
+        <form action="{{ url_for('cargar_word_transporte') }}" method="post" enctype="multipart/form-data">
+          <label for="archivo_word" class="form-label">Paso 2 · Cargar plantilla diligenciada (.docx)</label>
+          <div class="input-group">
+            <input type="file" class="form-control" id="archivo_word" name="archivo_word" accept=".docx" required>
+            <button type="submit" class="btn btn-primary">
+              <i class="bi bi-upload"></i> Cargar Datos desde Word
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+  </section>
+  {% endif %}
+
+  <form action="{{ form_action }}" method="post" class="exec-form">
+    <input type="hidden" name="is_edit" value="{{ 'true' if is_edit else 'false' }}">
+
+    <!-- SECCIÓN: DATOS GENERALES Y DE SUSCRIPCIÓN -->
+    <section class="form-section">
+      <div class="form-section-head">
+        <span class="section-num"><i class="bi bi-file-earmark-text"></i></span>
+        <h2>Datos Generales y de Suscripción</h2>
+      </div>
+      <div class="row g-3">
+        <div class="col-md-4">
+          <label for="contract_number" class="form-label">Número de Contrato:</label>
+          <input type="text" class="form-control" id="contract_number" name="contract_number" value="{{ datos.get('contract_number', '') }}" {% if is_edit %}readonly{% endif %} required>
+        </div>
+        <div class="col-md-4">
+          <label for="contract_year" class="form-label">Año del Contrato:</label>
+          <input type="text" class="form-control" id="contract_year" name="contract_year" value="{{ datos.get('contract_year', '') }}" placeholder="Ej: 2019">
+        </div>
+        <div class="col-md-4">
+          <label for="contract_date" class="form-label">Fecha del Contrato:</label>
+          <input type="date" class="form-control" id="contract_date" name="contract_date" value="{{ datos.get('contract_date', '') }}" required>
+        </div>
+        <div class="col-md-4">
+          <label for="signing_city" class="form-label">Ciudad de Suscripción / Firma:</label>
+          <input type="text" class="form-control" id="signing_city" name="signing_city" value="{{ datos.get('signing_city', '') }}" placeholder="Ej: Medellín">
+        </div>
+        <div class="col-md-4">
+          <label for="signature_date" class="form-label">Fecha de Firma:</label>
+          <input type="date" class="form-control" id="signature_date" name="signature_date" value="{{ datos.get('signature_date', '') }}">
+        </div>
+        <div class="col-md-4">
+          <label for="num_copies" class="form-label">Número de Ejemplares:</label>
+          <input type="text" class="form-control" id="num_copies" name="num_copies" value="{{ datos.get('num_copies', '') }}" placeholder="Ej: dos (2) ejemplares">
+        </div>
+      </div>
+    </section>
+
+    <!-- SECCIÓN: EL CONTRATANTE -->
+    <section class="form-section">
+      <div class="form-section-head">
+        <span class="section-num"><i class="bi bi-person-badge"></i></span>
+        <h2>Identificación de EL CONTRATANTE</h2>
+      </div>
+      <div class="row g-3">
+        <div class="col-md-6">
+          <label for="employer_name" class="form-label">Nombre o Razón Social del Contratante:</label>
+          <input type="text" class="form-control" id="employer_name" name="employer_name" value="{{ datos.get('employer_name', 'INGEURBANISMO S.A.S') }}" required>
+        </div>
+        <div class="col-md-6">
+          <label for="employer_nit" class="form-label">NIT del Contratante:</label>
+          <input type="text" class="form-control" id="employer_nit" name="employer_nit" value="{{ datos.get('employer_nit', '') }}" required>
+        </div>
+        <div class="col-md-6">
+          <label for="employer_domicile" class="form-label">Domicilio Principal del Contratante:</label>
+          <input type="text" class="form-control" id="employer_domicile" name="employer_domicile" value="{{ datos.get('employer_domicile', '') }}" placeholder="Ej: Rionegro (Antioquia)">
+        </div>
+        <div class="col-md-6">
+          <label for="legal_representative" class="form-label">Nombre del Representante Legal del Contratante:</label>
+          <input type="text" class="form-control" id="legal_representative" name="legal_representative" value="{{ datos.get('legal_representative', '') }}" required>
+        </div>
+        <div class="col-md-6">
+          <label for="legal_representative_id" class="form-label">Cédula y Lugar de Expedición (Rep. Legal Contratante):</label>
+          <input type="text" class="form-control" id="legal_representative_id" name="legal_representative_id" value="{{ datos.get('legal_representative_id', '') }}" placeholder="Ej: 1.038.407.657 de Marinilla" required>
+        </div>
+        <div class="col-md-6">
+          <label for="employer_address" class="form-label">Dirección de Notificación del Contratante:</label>
+          <input type="text" class="form-control" id="employer_address" name="employer_address" value="{{ datos.get('employer_address', '') }}" required>
+        </div>
+        <div class="col-md-6">
+          <label for="employer_city" class="form-label">Ciudad de Notificación del Contratante:</label>
+          <input type="text" class="form-control" id="employer_city" name="employer_city" value="{{ datos.get('employer_city', '') }}">
+        </div>
+        <div class="col-md-6">
+          <label for="employer_phone" class="form-label">Teléfono de Notificación del Contratante:</label>
+          <input type="text" class="form-control" id="employer_phone" name="employer_phone" value="{{ datos.get('employer_phone', '') }}">
+        </div>
+        <div class="col-md-6">
+          <label for="employer_email" class="form-label">Correo Electrónico del Contratante:</label>
+          <input type="text" class="form-control" id="employer_email" name="employer_email" value="{{ datos.get('employer_email', '') }}">
+        </div>
+      </div>
+    </section>
+
+    <!-- SECCIÓN: EL TRANSPORTADOR -->
+    <section class="form-section">
+      <div class="form-section-head">
+        <span class="section-num"><i class="bi bi-person-workspace"></i></span>
+        <h2>Identificación de EL TRANSPORTADOR</h2>
+      </div>
+      <div class="row g-3">
+        <div class="col-md-6">
+          <label for="contractor_name" class="form-label">Nombre o Razón Social del Transportador:</label>
+          <input type="text" class="form-control" id="contractor_name" name="contractor_name" value="{{ datos.get('contractor_name', '') }}" required>
+        </div>
+        <div class="col-md-6">
+          <label for="contractor_id" class="form-label">NIT del Transportador:</label>
+          <input type="text" class="form-control" id="contractor_id" name="contractor_id" value="{{ datos.get('contractor_id', '') }}" required>
+        </div>
+        <div class="col-md-6">
+          <label for="contractor_domicile" class="form-label">Domicilio Principal del Transportador:</label>
+          <input type="text" class="form-control" id="contractor_domicile" name="contractor_domicile" value="{{ datos.get('contractor_domicile', '') }}" placeholder="Ej: Rionegro (Antioquia)">
+        </div>
+        <div class="col-md-6">
+          <label for="legal_representative_contractor" class="form-label">Nombre del Representante Legal del Transportador:</label>
+          <input type="text" class="form-control" id="legal_representative_contractor" name="legal_representative_contractor" value="{{ datos.get('legal_representative_contractor', '') }}" required>
+        </div>
+        <div class="col-md-6">
+          <label for="legal_representative_contractor_id" class="form-label">Cédula del Representante Legal del Transportador:</label>
+          <input type="text" class="form-control" id="legal_representative_contractor_id" name="legal_representative_contractor_id" value="{{ datos.get('legal_representative_contractor_id', '') }}" required>
+        </div>
+        <div class="col-md-6">
+          <label for="contractor_contact" class="form-label">Persona de Contacto (Atención en Notificaciones):</label>
+          <input type="text" class="form-control" id="contractor_contact" name="contractor_contact" value="{{ datos.get('contractor_contact', '') }}">
+        </div>
+        <div class="col-md-6">
+          <label for="contractor_address" class="form-label">Dirección de Notificación del Transportador:</label>
+          <input type="text" class="form-control" id="contractor_address" name="contractor_address" value="{{ datos.get('contractor_address', '') }}" required>
+        </div>
+        <div class="col-md-6">
+          <label for="contractor_city" class="form-label">Ciudad de Notificación del Transportador:</label>
+          <input type="text" class="form-control" id="contractor_city" name="contractor_city" value="{{ datos.get('contractor_city', '') }}">
+        </div>
+        <div class="col-md-6">
+          <label for="contractor_phone" class="form-label">Teléfono del Transportador:</label>
+          <input type="text" class="form-control" id="contractor_phone" name="contractor_phone" value="{{ datos.get('contractor_phone', '') }}" required>
+        </div>
+        <div class="col-md-6">
+          <label for="contractor_email" class="form-label">Correo Electrónico del Transportador:</label>
+          <input type="text" class="form-control" id="contractor_email" name="contractor_email" value="{{ datos.get('contractor_email', '') }}">
+        </div>
+      </div>
+    </section>
+
+    <!-- SECCIÓN: OBJETO, PROYECTO Y LUGAR DE EJECUCIÓN -->
+    <section class="form-section">
+      <div class="form-section-head">
+        <span class="section-num"><i class="bi bi-geo-alt"></i></span>
+        <h2>Objeto, Proyecto y Lugar de Ejecución</h2>
+      </div>
+      <div class="row g-3">
+        <div class="col-md-6">
+          <label for="contract_object" class="form-label">Objeto / Material a Transportar:</label>
+          <input type="text" class="form-control" id="contract_object" name="contract_object" value="{{ datos.get('contract_object', '') }}" required>
+        </div>
+        <div class="col-md-6">
+          <label for="project_name" class="form-label">Nombre del Proyecto / Obra:</label>
+          <input type="text" class="form-control" id="project_name" name="project_name" value="{{ datos.get('project_name', '') }}" required>
+        </div>
+        <div class="col-md-6">
+          <label for="framework_contract" class="form-label">Contrato Marco de Origen:</label>
+          <input type="text" class="form-control" id="framework_contract" name="framework_contract" value="{{ datos.get('framework_contract', '') }}" placeholder="Ej: IP-011-2019">
+        </div>
+        <div class="col-md-6">
+          <label for="project_city" class="form-label">Ciudad / Lugar de Ejecución:</label>
+          <input type="text" class="form-control" id="project_city" name="project_city" value="{{ datos.get('project_city', '') }}">
+        </div>
+        <div class="col-md-12">
+          <label for="pickup_delivery_sites" class="form-label">Sitios de Recogida y Entrega:</label>
+          <input type="text" class="form-control" id="pickup_delivery_sites" name="pickup_delivery_sites" value="{{ datos.get('pickup_delivery_sites', '') }}" placeholder="Definidos por el Contratante, Director de Obra o Administrador de Obra">
+        </div>
+      </div>
+    </section>
+
+    <!-- SECCIÓN: PLAZO, VIGENCIA Y LIQUIDACIÓN -->
+    <section class="form-section">
+      <div class="form-section-head">
+        <span class="section-num"><i class="bi bi-calendar-range"></i></span>
+        <h2>Plazo, Vigencia y Liquidación</h2>
+      </div>
+      <div class="row g-3">
+        <div class="col-md-6">
+          <label for="contract_time" class="form-label">Duración / Plazo del Contrato:</label>
+          <input type="text" class="form-control" id="contract_time" name="contract_time" value="{{ datos.get('contract_time', '') }}" placeholder="Ej: cuatro (4) meses" required>
+        </div>
+        <div class="col-md-6">
+          <label for="acta_inicio_date" class="form-label">Fecha de Acta de Inicio (si aplica):</label>
+          <input type="date" class="form-control" id="acta_inicio_date" name="acta_inicio_date" value="{{ datos.get('acta_inicio_date', '') }}">
+        </div>
+        <div class="col-md-6">
+          <label for="start_date" class="form-label">Fecha de Inicio:</label>
+          <input type="date" class="form-control" id="start_date" name="start_date" value="{{ datos.get('start_date', '') }}" required>
+        </div>
+        <div class="col-md-6">
+          <label for="end_date" class="form-label">Fecha de Finalización:</label>
+          <input type="date" class="form-control" id="end_date" name="end_date" value="{{ datos.get('end_date', '') }}" required>
+        </div>
+        <div class="col-md-6">
+          <label for="bilateral_liquidation_term" class="form-label">Plazo de Liquidación Bilateral:</label>
+          <input type="text" class="form-control" id="bilateral_liquidation_term" name="bilateral_liquidation_term" value="{{ datos.get('bilateral_liquidation_term', '') }}" placeholder="Ej: dos (2) meses siguientes al acta de recibo final">
+        </div>
+        <div class="col-md-6">
+          <label for="unilateral_liquidation_term" class="form-label">Plazo de Liquidación Unilateral:</label>
+          <input type="text" class="form-control" id="unilateral_liquidation_term" name="unilateral_liquidation_term" value="{{ datos.get('unilateral_liquidation_term', '') }}" placeholder="Ej: un (1) mes siguiente si no hay acuerdo">
+        </div>
+      </div>
+    </section>
+
+    <!-- SECCIÓN: VALOR, TARIFA Y FORMA DE PAGO -->
+    <section class="form-section">
+      <div class="form-section-head">
+        <span class="section-num"><i class="bi bi-cash-coin"></i></span>
+        <h2>Valor, Tarifa y Forma de Pago</h2>
+      </div>
+      <div class="row g-3">
+        <div class="col-md-6">
+          <label for="value" class="form-label">Valor del Contrato o Tarifa Unitaria (solo números):</label>
+          <input type="number" min="0" step="1" class="form-control" id="value" name="value" value="{{ datos.get('value', '') }}" placeholder="Ej: 50500" required>
+          <div class="form-text">Se convertirá automáticamente a cifra + letras (p. ej. "$ 50.500 (CINCUENTA MIL QUINIENTOS PESOS M/CTE)").</div>
+        </div>
+        <div class="col-md-6">
+          <label for="billing_unit_iva" class="form-label">Modalidad / Unidad de Cobro y Régimen de IVA:</label>
+          <input type="text" class="form-control" id="billing_unit_iva" name="billing_unit_iva" value="{{ datos.get('billing_unit_iva', '') }}" placeholder="Ej: por hora labor, viaje o tonelada; con o sin IVA">
+        </div>
+        <div class="col-md-6">
+          <label for="advance_value" class="form-label">Valor del Anticipo (solo números, si aplica):</label>
+          <input type="number" min="0" step="1" class="form-control" id="advance_value" name="advance_value" value="{{ datos.get('advance_value', '') }}" placeholder="Opcional. Deje vacío si no aplica">
+        </div>
+        <div class="col-md-6">
+          <label for="payment_frequency" class="form-label">Periodicidad y Forma de Pago:</label>
+          <input type="text" class="form-control" id="payment_frequency" name="payment_frequency" value="{{ datos.get('payment_frequency', '') }}" placeholder="Ej: Mensual mediante transferencia electrónica previa aprobación">
+        </div>
+        <div class="col-md-6">
+          <label for="payment_term_days" class="form-label">Plazo para el Pago tras Radicación de Factura:</label>
+          <input type="text" class="form-control" id="payment_term_days" name="payment_term_days" value="{{ datos.get('payment_term_days', '') }}" placeholder="Ej: treinta (30) días">
+        </div>
+        <div class="col-md-6">
+          <label for="retention_guarantee" class="form-label">Retegarantía:</label>
+          <input type="text" class="form-control" id="retention_guarantee" name="retention_guarantee" value="{{ datos.get('retention_guarantee', '') }}" placeholder="Ej: No se aplicará retegarantía (o porcentaje si se pacta)">
+        </div>
+      </div>
+    </section>
+
+    <!-- SECCIÓN: REQUISITOS OPERATIVOS, VEHÍCULOS, PÓLIZAS Y ANEXOS -->
+    <section class="form-section">
+      <div class="form-section-head">
+        <span class="section-num"><i class="bi bi-shield-check"></i></span>
+        <h2>Requisitos Operativos, Vehículos, Pólizas y Anexos</h2>
+      </div>
+      <div class="row g-3">
+        <div class="col-md-6">
+          <label for="max_vehicle_age" class="form-label">Antigüedad Máxima Permitida de Vehículos:</label>
+          <input type="text" class="form-control" id="max_vehicle_age" name="max_vehicle_age" value="{{ datos.get('max_vehicle_age', '') }}" placeholder="Ej: siete (7) años">
+        </div>
+        <div class="col-md-6">
+          <label for="warranties_cum" class="form-label">Póliza de Cumplimiento:</label>
+          <input type="text" class="form-control" id="warranties_cum" name="warranties_cum" value="{{ datos.get('warranties_cum', '') }}">
+        </div>
+        <div class="col-md-6">
+          <label for="warranties_ant" class="form-label">Póliza Buen Manejo del Anticipo:</label>
+          <input type="text" class="form-control" id="warranties_ant" name="warranties_ant" value="{{ datos.get('warranties_ant', '') }}">
+        </div>
+        <div class="col-md-6">
+          <label for="warranties_amp_sal" class="form-label">Póliza de Salarios y Prestaciones Sociales:</label>
+          <input type="text" class="form-control" id="warranties_amp_sal" name="warranties_amp_sal" value="{{ datos.get('warranties_amp_sal', '') }}">
+        </div>
+        <div class="col-md-6">
+          <label for="warranties_rce" class="form-label">Póliza de Responsabilidad Civil Extracontractual:</label>
+          <input type="text" class="form-control" id="warranties_rce" name="warranties_rce" value="{{ datos.get('warranties_rce', '') }}">
+        </div>
+        <div class="col-md-6">
+          <label for="warranties_cal" class="form-label">Póliza de Calidad:</label>
+          <input type="text" class="form-control" id="warranties_cal" name="warranties_cal" value="{{ datos.get('warranties_cal', '') }}">
+        </div>
+        <div class="col-md-6">
+          <label for="warranties_other" class="form-label">SOAT / Seguro de Automóviles / Otras Garantías:</label>
+          <input type="text" class="form-control" id="warranties_other" name="warranties_other" value="{{ datos.get('warranties_other', '') }}">
+        </div>
+        <div class="col-md-6">
+          <label for="delay_fine_rate" class="form-label">Multa Diaria por Retraso y Tope:</label>
+          <input type="text" class="form-control" id="delay_fine_rate" name="delay_fine_rate" value="{{ datos.get('delay_fine_rate', '') }}" placeholder="Ej: 1% diario hasta máximo 10% del valor del contrato">
+        </div>
+        <div class="col-md-6">
+          <label for="siso_maap_fine_rate" class="form-label">Multas SISO / MAAP y Tope:</label>
+          <input type="text" class="form-control" id="siso_maap_fine_rate" name="siso_maap_fine_rate" value="{{ datos.get('siso_maap_fine_rate', '') }}" placeholder="Ej: hasta 2% diario con tope del 20%">
+        </div>
+        <div class="col-md-6">
+          <label for="penal_clause_rate" class="form-label">Porcentaje de Cláusula Penal:</label>
+          <input type="text" class="form-control" id="penal_clause_rate" name="penal_clause_rate" value="{{ datos.get('penal_clause_rate', '') }}" placeholder="Ej: 20% del valor total del contrato">
+        </div>
+        <div class="col-md-6">
+          <label for="contract_annexes" class="form-label">Anexos del Contrato:</label>
+          <input type="text" class="form-control" id="contract_annexes" name="contract_annexes" value="{{ datos.get('contract_annexes', '') }}" placeholder="Ej: Anexo 1: cotización de servicios">
+        </div>
+        <div class="col-md-12">
+          <label for="special_observations" class="form-label">Observaciones Especiales:</label>
+          <input type="text" class="form-control" id="special_observations" name="special_observations" value="{{ datos.get('special_observations', '') }}">
+        </div>
+      </div>
+    </section>
+
+    <!-- BARRA DE ACCIONES -->
+    <div class="form-actions">
+      <a href="/" class="btn-ghost"><i class="bi bi-arrow-left"></i> Volver al Menú</a>
+      <button type="submit" class="btn-generate"><i class="bi bi-file-earmark-pdf"></i> {% if is_edit %}Actualizar Contrato{% else %}Generar Contrato PDF{% endif %}</button>
+    </div>
+
+  </form>
+</div>
+
+<!-- Logo fijo inferior derecho -->
+<img class="fixed-logo" src="{{ url_for('static', filename='logo_ingeurbanismo.jpg') }}" alt="Logo Ingeurbanismo">
+
+<!-- Bootstrap JS Bundle -->
+<script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/js/bootstrap.bundle.min.js"></script>
+</body>
+</html>
