@@ -128,7 +128,7 @@
                                     {% endif %}
                                 {% endfor %}
                                 <th class="text-center">Otrosíes</th>
-                                <th class="text-center">Contrato PDF</th>
+                                <th class="text-center">Contrato (PDF / Word)</th>
                                 <th class="text-center">Modificación</th>
                             </tr>
                         </thead>
@@ -164,6 +164,13 @@
                                                 {% elif not value %}
                                                     <span class="text-muted">—</span>
                                                 {% endif %}
+                                                {% if info.acta_word_exists %}
+                                                    <a href="{{ url_for('ver_word', filename=info.acta_word_filename) }}"
+                                                       class="btn btn-sm btn-outline-info mt-1"
+                                                       title="Descargar el Acta de Inicio en Word (.docx)">
+                                                        <i class="bi bi-file-earmark-word"></i> Word
+                                                    </a>
+                                                {% endif %}
                                             </td>
                                         {% elif key == 'suspension_inicio' %}
                                             <td class="text-center">
@@ -177,6 +184,13 @@
                                                     </a>
                                                 {% elif not value %}
                                                     <span class="text-muted">—</span>
+                                                {% endif %}
+                                                {% if info.susp_word_exists %}
+                                                    <a href="{{ url_for('ver_word', filename=info.susp_word_filename) }}"
+                                                       class="btn btn-sm btn-outline-info mt-1"
+                                                       title="Descargar el Acta de Suspensión en Word (.docx)">
+                                                        <i class="bi bi-file-earmark-word"></i> Word
+                                                    </a>
                                                 {% endif %}
                                             </td>
                                         {% elif key == 'acta_liquidacion' %}
@@ -198,6 +212,13 @@
                                                 {% else %}
                                                     <span class="text-muted">—</span>
                                                 {% endif %}
+                                                {% if info.liq_word_exists %}
+                                                    <a href="{{ url_for('ver_word', filename=info.liq_word_filename) }}"
+                                                       class="btn btn-sm btn-outline-info mt-1"
+                                                       title="Descargar el Acta de Liquidación en Word (.docx)">
+                                                        <i class="bi bi-file-earmark-word"></i> Word
+                                                    </a>
+                                                {% endif %}
                                             </td>
                                         {% else %}
                                             <td>{{ value }}</td>
@@ -213,13 +234,20 @@
                                                            target="_blank" rel="noopener"
                                                            class="btn btn-sm btn-outline-primary"
                                                            title="Abrir el Otrosí No. {{ ot.num }} en PDF">
-                                                            <i class="bi bi-file-earmark-pdf"></i> Ver {{ ot.num }}
+                                                            <i class="bi bi-file-earmark-pdf"></i> PDF {{ ot.num }}
                                                         </a>
                                                     {% else %}
                                                         <span class="btn btn-sm btn-outline-secondary disabled"
                                                               title="El PDF del Otrosí No. {{ ot.num }} no está disponible">
                                                             <i class="bi bi-file-earmark-x"></i> {{ ot.num }}
                                                         </span>
+                                                    {% endif %}
+                                                    {% if ot.word_exists %}
+                                                        <a href="{{ url_for('ver_word', filename=ot.word_filename) }}"
+                                                           class="btn btn-sm btn-outline-info"
+                                                           title="Descargar el Otrosí No. {{ ot.num }} en Word (.docx)">
+                                                            <i class="bi bi-file-earmark-word"></i> Word {{ ot.num }}
+                                                        </a>
                                                     {% endif %}
                                                 {% endfor %}
                                             </div>
@@ -233,13 +261,20 @@
                                                target="_blank" rel="noopener"
                                                class="btn btn-sm btn-outline-danger"
                                                title="Abrir el contrato en PDF en una nueva pestaña">
-                                                <i class="bi bi-file-earmark-pdf"></i> Ver contrato
+                                                <i class="bi bi-file-earmark-pdf"></i> Ver PDF
                                             </a>
                                         {% else %}
                                             <span class="btn btn-sm btn-outline-secondary disabled"
                                                   title="El PDF no se encuentra disponible">
-                                                <i class="bi bi-file-earmark-x"></i> No disponible
+                                                <i class="bi bi-file-earmark-x"></i> Sin PDF
                                             </span>
+                                        {% endif %}
+                                        {% if info.word_contrato %}
+                                            <a href="{{ url_for('contrato_word', contract_number=info.numero) }}"
+                                               class="btn btn-sm btn-outline-info mt-1"
+                                               title="Descargar el contrato en Word (.docx)">
+                                                <i class="bi bi-file-earmark-word"></i> Word
+                                            </a>
                                         {% endif %}
                                     </td>
                                     <td class="text-center action-cell">

@@ -56,6 +56,10 @@ from docx_generators.acta_reinicio_docx import (
     ACTAS_DIR as ACTA_REINICIO_DIR,
 )
 from docx_generators.terminacion_docx import generar_docx_terminacion
+from docx_generators.documento_word import (
+    generar_docx_desde_pdf,
+    DOCUMENTOS_WORD_DIR,
+)
 
 app = Flask(__name__)
 
@@ -233,6 +237,19 @@ def _pdf_filename_para(tipo_contrato, contract_number):
     return f"{prefijo}{num}.pdf"
 
 
+def _pdf_a_docx(nombre_pdf):
+    """Convierte el nombre de un PDF en su equivalente .docx ('X.pdf' -> 'X.docx').
+
+    Devuelve None si no hay nombre. Se usa para que cada documento con versión PDF
+    tenga un nombre de archivo Word paralelo y predecible en 'documentos_word/'.
+    """
+    if not nombre_pdf:
+        return None
+    if nombre_pdf.lower().endswith(".pdf"):
+        return nombre_pdf[:-4] + ".docx"
+    return nombre_pdf + ".docx"
+
+
 # --- Edición de contratos: mapeos y utilidades ---
 # tipo_contrato -> plantilla del formulario a renderizar en modo edición.
 EDIT_FORM_BY_TIPO = {
@@ -353,6 +370,42 @@ def _row_para_edicion(row):
         else:
             datos[k] = str(v)
     return datos
+
+
+def _fila_datos_para_documento(row):
+    """Convierte una fila del Excel en el dict 'datos' que espera un generador PDF/Word.
+
+    A diferencia de '_row_para_edicion' (que des-formatea montos para los <input>),
+    aquí se CONSERVAN los valores tal como se guardaron (montos ya en cifra+letras),
+    para que el Word regenerado reproduzca exactamente el mismo contenido que el PDF.
+    Solo se normalizan las fechas a 'AAAA-MM-DD' y los NaN a cadena vacía.
+    """
+    datos = {}
+    for k, v in row.items():
+        if pd.isna(v):
+            datos[k] = ""
+        elif k in DATE_FIELDS:
+            datos[k] = _fecha_iso(v)
+        else:
+            datos[k] = str(v)
+    return datos
+
+
+def _generar_word_best_effort(generar_pdf_func, datos, nombre_docx):
+    """Genera el .docx paralelo a un documento (acta/otrosí) sin romper el flujo.
+
+    Se invoca justo después de generar el PDF, con los MISMOS 'datos', para que cada
+    documento tenga también su versión Word descargable desde la tabla. Reutiliza el
+    contenido del generador PDF (replay), de modo que Word y PDF nunca divergen.
+    Cualquier fallo (p. ej. falta 'python-docx') se registra en consola y se ignora:
+    NUNCA interrumpe el guardado ni genera un error 500.
+    """
+    if not nombre_docx:
+        return
+    try:
+        generar_docx_desde_pdf(generar_pdf_func, datos, nombre_docx)
+    except Exception as e:
+        print(f"[Word] No se pudo generar '{nombre_docx}' ({type(e).__name__}): {e}")
 
 # --- Traducción VISUAL de columnas (solo para la interfaz web) ---
 # IMPORTANTE: este mapeo NO altera las claves internas ni las columnas del
@@ -1206,11 +1259,17 @@ def tabla_contratos():
                 otrosi_items = []
                 for n in otrosi_nums:
                     ofn = _otrosi_filename_para(rec.get("contract_number", ""), n)
+                    ofn_word = _pdf_a_docx(ofn)
                     otrosi_items.append({
                         "num": n,
                         "filename": ofn,
                         "exists": bool(ofn) and os.path.exists(os.path.join(PDF_DIR, ofn)),
+                        "word_filename": ofn_word,
+                        "word_exists": bool(ofn_word) and os.path.exists(os.path.join(DOCUMENTOS_WORD_DIR, ofn_word)),
                     })
+                acta_word = _pdf_a_docx(acta_fname)
+                susp_word = _pdf_a_docx(susp_fname)
+                liq_word = _pdf_a_docx(liq_fname)
                 pdf_info.append({
                     "filename": fname,
                     "exists": bool(fname) and os.path.exists(os.path.join(PDF_DIR, fname)),
@@ -1219,12 +1278,21 @@ def tabla_contratos():
                         rec.get("contract_status", ""), rec.get("end_date", "")
                     ),
                     "editable": bool(numero) and tipo in EDIT_FORM_BY_TIPO,
+                    # El contrato base se puede exportar a Word bajo demanda si su tipo
+                    # tiene generador y tiene número (se regenera desde el Excel).
+                    "word_contrato": bool(numero) and tipo in GEN_BY_TIPO,
                     "acta_filename": acta_fname,
                     "acta_exists": bool(acta_fname) and os.path.exists(os.path.join(PDF_DIR, acta_fname)),
+                    "acta_word_filename": acta_word,
+                    "acta_word_exists": bool(acta_word) and os.path.exists(os.path.join(DOCUMENTOS_WORD_DIR, acta_word)),
                     "susp_filename": susp_fname,
                     "susp_exists": bool(susp_fname) and os.path.exists(os.path.join(PDF_DIR, susp_fname)),
+                    "susp_word_filename": susp_word,
+                    "susp_word_exists": bool(susp_word) and os.path.exists(os.path.join(DOCUMENTOS_WORD_DIR, susp_word)),
                     "liq_filename": liq_fname,
                     "liq_exists": bool(liq_fname) and os.path.exists(os.path.join(PDF_DIR, liq_fname)),
+                    "liq_word_filename": liq_word,
+                    "liq_word_exists": bool(liq_word) and os.path.exists(os.path.join(DOCUMENTOS_WORD_DIR, liq_word)),
                     "otrosi_count": len(otrosi_items),
                     "otrosi_items": otrosi_items,
                 })
@@ -1286,6 +1354,73 @@ def ver_pdf(filename):
         return send_from_directory(PDF_DIR, filename, as_attachment=False)
     except Exception:
         return "El PDF no se encuentra disponible.", 404
+
+# --- RUTAS PARA DESCARGAR LOS DOCUMENTOS EN WORD (.docx) ---
+
+@app.route("/ver_word/<path:filename>")
+def ver_word(filename):
+    """Descarga de forma segura un .docx de la carpeta 'documentos_word/'.
+
+    'send_from_directory' evita el path traversal. Si el archivo no existe, se informa
+    sin generar un error 500 (el documento se puede regenerar desde su formulario).
+    """
+    if not os.path.exists(os.path.join(DOCUMENTOS_WORD_DIR, filename)):
+        return ("El documento Word no está disponible todavía. Genérelo desde el "
+                "formulario correspondiente y vuelva a intentarlo."), 404
+    try:
+        return send_from_directory(DOCUMENTOS_WORD_DIR, filename, as_attachment=True)
+    except Exception:
+        return "El documento Word no se encuentra disponible.", 404
+
+
+@app.route("/contrato_word/<contract_number>")
+def contrato_word(contract_number):
+    """Genera y descarga en Word (.docx) un contrato base a partir de su fila en el Excel.
+
+    Se regenera BAJO DEMANDA reutilizando el MISMO contenido del generador PDF (replay),
+    de modo que el Word y el PDF nunca divergen y siempre reflejan los datos actuales del
+    Excel. Nunca produce un error 500: ante cualquier fallo informa con un mensaje claro.
+    """
+    excel_file = "contracts.xlsx"
+    if not os.path.exists(excel_file):
+        return "No hay contratos registrados o el archivo no existe.", 404
+
+    try:
+        df = pd.read_excel(excel_file)
+    except Exception as e:
+        return f"No se pudo leer el archivo de contratos: {e}", 400
+
+    numeros_norm = df["contract_number"].apply(_normalizar_numero)
+    mask = numeros_norm == _normalizar_numero(contract_number)
+    if not mask.any():
+        return "Error: No se encontró el contrato con ese número.", 404
+
+    idx = df.index[mask][0]
+    tipo = str(df.at[idx, "tipo_contrato"]).strip()
+    generador = GEN_BY_TIPO.get(tipo)
+    if not generador:
+        return (f"El tipo de contrato '{tipo}' no admite exportación a Word.", 400)
+
+    datos = _fila_datos_para_documento(df.loc[idx].to_dict())
+    datos["contract_number"] = _normalizar_numero(df.at[idx, "contract_number"])
+    nombre_docx = _pdf_a_docx(_pdf_filename_para(tipo, datos["contract_number"]))
+    if not nombre_docx:
+        return "No se pudo determinar el nombre del documento Word.", 400
+
+    try:
+        filepath = generar_docx_desde_pdf(generador, datos, nombre_docx)
+    except ImportError:
+        return ("No se pudo generar el Word: falta la librería 'python-docx' "
+                "(pip install -r requirements.txt)."), 503
+    except Exception as e:
+        return f"No se pudo generar el documento Word: {e}", 400
+
+    return send_file(
+        filepath,
+        as_attachment=True,
+        download_name=os.path.basename(filepath),
+        mimetype="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    )
 
 # --- RUTA PARA ACTUALIZAR EL ESTADO DE UN CONTRATO (AJAX) ---
 
@@ -1688,6 +1823,10 @@ def create_otrosi():
         datos['otrosi_num'] = str(num_otrosi)
         datos['fecha_otrosi'] = fecha_otrosi
         generar_pdf_otrosi(datos)
+        # Generar también la versión Word del Otrosí (misma fuente de contenido; no rompe si falla).
+        _generar_word_best_effort(
+            generar_pdf_otrosi, datos, _pdf_a_docx(_otrosi_filename_para(numero_contrato, num_otrosi))
+        )
 
         print(f"[Otrosí] Otrosí No. {num_otrosi} del contrato '{numero_contrato}' generado correctamente.")
         return redirect(url_for(
@@ -1745,6 +1884,10 @@ def create_acta_inicio():
     try:
         # Generar el PDF (recibe el valor numérico crudo; lo formatea internamente).
         generar_pdf_acta_inicio(datos)
+        # Generar también la versión Word (misma fuente de contenido; no rompe si falla).
+        _generar_word_best_effort(
+            generar_pdf_acta_inicio, datos, _pdf_a_docx(_acta_filename_para(numero_norm))
+        )
 
         # Garantizar la existencia de las columnas de fecha sin alterar el resto del esquema.
         for col in ("acta_inicio_date", "start_date", "end_date"):
@@ -1817,6 +1960,10 @@ def create_suspension():
     try:
         # Generar el PDF (recibe el valor numérico crudo; lo formatea internamente).
         generar_pdf_suspension(datos)
+        # Generar también la versión Word (misma fuente de contenido; no rompe si falla).
+        _generar_word_best_effort(
+            generar_pdf_suspension, datos, _pdf_a_docx(_suspension_filename_para(numero_norm))
+        )
 
         # Garantizar la existencia de las columnas de suspensión sin alterar el resto.
         columnas_susp = (
@@ -1898,6 +2045,10 @@ def create_acta_liquidacion():
     try:
         # Generar el PDF (recibe los valores numéricos crudos; los formatea internamente).
         generar_pdf_acta_liquidacion(datos)
+        # Generar también la versión Word (misma fuente de contenido; no rompe si falla).
+        _generar_word_best_effort(
+            generar_pdf_acta_liquidacion, datos, _pdf_a_docx(_acta_liq_filename_para(numero_norm))
+        )
 
         # Garantizar la existencia de la columna del Acta de Liquidación sin alterar el resto
         # del esquema; se crea al final del Excel si aún no existe.

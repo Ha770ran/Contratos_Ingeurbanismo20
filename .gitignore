@@ -18,6 +18,9 @@ __pycache__/
 *.xls
 *.pdf
 
+# Documentos Word generados en tiempo de ejecución (salida, como pdfs/)
+documentos_word/
+
 # SQLite / instance folder
 instance/
 *.db
