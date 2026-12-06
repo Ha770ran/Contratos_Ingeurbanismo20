@@ -108,6 +108,14 @@
         <h2>Información del Contratante</h2>
       </div>
       <div class="row g-3">
+        <!-- Selector tipo de persona del contratante (se persiste: name=employer_person_type) -->
+        <div class="col-12">
+          <label for="contratante_tipo_persona" class="form-label">Tipo de Persona del Contratante:</label>
+          <select class="form-select" id="contratante_tipo_persona" name="employer_person_type">
+            <option value="juridica" {% if datos.get('employer_person_type', 'juridica') != 'natural' %}selected{% endif %}>Persona Jurídica</option>
+            <option value="natural" {% if datos.get('employer_person_type', 'juridica') == 'natural' %}selected{% endif %}>Persona Natural</option>
+          </select>
+        </div>
         <div class="col-md-6">
           <label for="employer_name" class="form-label">Nombre o Razón Social del Contratante:</label>
           <input type="text" class="form-control" id="employer_name" name="employer_name" value="{{ datos.get('employer_name', '') }}" placeholder="Ej: TRES ESPIGAS SAS" required>
@@ -128,8 +136,70 @@
           <label for="employer_address" class="form-label">Dirección del Contratante:</label>
           <input type="text" class="form-control" id="employer_address" name="employer_address" value="{{ datos.get('employer_address', '') }}" required>
         </div>
+        <!-- Contacto del contratante: visible solo en Persona Natural (oculto por defecto) -->
+        <div class="col-md-6" id="col_employer_phone" style="display:none;">
+          <label for="employer_phone" class="form-label">Teléfono del Contratante:</label>
+          <input type="text" class="form-control" id="employer_phone" name="employer_phone" value="{{ datos.get('employer_phone', '') }}">
+        </div>
+        <div class="col-md-6" id="col_employer_email" style="display:none;">
+          <label for="employer_email" class="form-label">Correo Electrónico del Contratante:</label>
+          <input type="text" class="form-control" id="employer_email" name="employer_email" value="{{ datos.get('employer_email', '') }}">
+        </div>
       </div>
     </section>
+
+    <!-- Tipo de persona del contratante: muestra/oculta campos según Natural/Jurídica -->
+    <script>
+    (function () {
+      var REP = ["legal_representative", "legal_representative_id"];
+      var CONTACTO = ["col_employer_phone", "col_employer_email"];
+      function toggleRep(natural) {
+        REP.forEach(function (id) {
+          var el = document.getElementById(id);
+          if (!el) return;
+          var col = el.closest(".col-md-6") || el.parentElement;
+          if (col) col.style.display = natural ? "none" : "";
+          if (natural) el.removeAttribute("required");
+          else el.setAttribute("required", "required");
+        });
+      }
+      function toggleContacto(natural) {
+        CONTACTO.forEach(function (cid) {
+          var col = document.getElementById(cid);
+          if (col) col.style.display = natural ? "" : "none";
+        });
+      }
+      function relabelId(natural) {
+        var lab = document.querySelector('label[for="employer_nit"]');
+        if (!lab) return;
+        lab.textContent = natural
+          ? lab.textContent.replace(/^NIT\b/, "Cédula")
+          : lab.textContent.replace(/^Cédula\b/, "NIT");
+      }
+      function limpiarRep() {
+        REP.forEach(function (id) {
+          var el = document.getElementById(id);
+          if (!el) return;
+          el.value = "";
+          el.dispatchEvent(new Event("input", { bubbles: true }));
+          el.dispatchEvent(new Event("change", { bubbles: true }));
+        });
+      }
+      function aplicar(tipo, limpiar) {
+        var natural = tipo === "natural";
+        toggleRep(natural);
+        toggleContacto(natural);
+        relabelId(natural);
+        if (natural && limpiar) limpiarRep();
+      }
+      document.addEventListener("DOMContentLoaded", function () {
+        var sel = document.getElementById("contratante_tipo_persona");
+        if (!sel) return;
+        aplicar(sel.value, false);  // estado inicial: NO limpia (respeta edición / carga desde Word)
+        sel.addEventListener("change", function () { aplicar(sel.value, true); });
+      });
+    })();
+    </script>
 
     <!-- SECCIÓN: CONTRATISTA -->
     <section class="form-section">

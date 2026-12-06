@@ -108,6 +108,9 @@ def generar_pdf_construccion(datos):
     legal_representative_contractor_id = datos.get("legal_representative_contractor_id", "")
     signing_city = datos.get("signing_city", "Rionegro")
 
+    # Tipo de persona del CONTRATANTE: 'natural' ajusta la redacción (sin representante legal).
+    es_natural_contratante = str(datos.get("employer_person_type", "")).strip().lower() == "natural"
+
     # --- PÁGINA 1: TÍTULO Y TABLA DE VARIABLES ---
     draw_document_header(c, cursor, "Contrato de Construcción", doc_ref)
 
@@ -142,14 +145,32 @@ def generar_pdf_construccion(datos):
         ("Municipio de Firma:", signing_city),
         ("Observaciones Especiales:", datos.get("special_observations", "")),
     ]
+    if es_natural_contratante:
+        # Contratante persona natural: sin representante legal; el NIT pasa a ser su cédula.
+        _sin_rep = {"Representante Legal del Contratante:", "C.C. Representante Legal Contratante:"}
+        data_for_table = [
+            ("C.C. del Contratante:" if lbl == "NIT del Contratante:" else lbl, val)
+            for (lbl, val) in data_for_table if lbl not in _sin_rep
+        ]
     tabla = variable_table(data_for_table, col_widths=[2.6 * inch, 4.4 * inch])
     draw_table_flowing(c, cursor, tabla, doc_ref)
 
+    if es_natural_contratante:
+        contratante_intro = (
+            f"Entre los suscritos a saber, {employer_name}, mayor de edad, identificado(a) con cédula de "
+            f"ciudadanía No. {employer_nit}, actuando en nombre propio, quien en este caso actuará como EL "
+            f"CONTRATANTE, "
+        )
+    else:
+        contratante_intro = (
+            f"Entre los suscritos a saber, {legal_representative}, mayor de edad, identificado(a) con cédula de "
+            f"ciudadanía No. {legal_representative_id}, actuando en representación legal de la sociedad comercial "
+            f"{employer_name}, identificada con NIT {employer_nit}, quien en este caso actuará como EL "
+            f"CONTRATANTE, "
+        )
     intro_text = (
-        f"Entre los suscritos a saber, {legal_representative}, mayor de edad, identificado(a) con cédula de "
-        f"ciudadanía No. {legal_representative_id}, actuando en representación legal de la sociedad comercial "
-        f"{employer_name}, identificada con NIT {employer_nit}, quien en este caso actuará como EL "
-        f"CONTRATANTE, y {legal_representative_contractor}, mayor de edad, identificado(a) con cédula de "
+        contratante_intro
+        + f"y {legal_representative_contractor}, mayor de edad, identificado(a) con cédula de "
         f"ciudadanía No. {legal_representative_contractor_id}, actuando en representación legal de la sociedad "
         f"comercial {contractor_name}, tal como consta en el Certificado de Existencia y Representación de la "
         f"Cámara de Comercio, identificada con NIT {contractor_id}, quien se denominará EL CONTRATISTA, se ha "
@@ -459,11 +480,18 @@ def generar_pdf_construccion(datos):
             {
                 "x_center": 2.15 * inch,
                 "role": "EL CONTRATANTE",
-                "lines": [
-                    employer_name,
-                    f"Rep. Legal: {legal_representative}",
-                    f"C.C. No.: {legal_representative_id}",
-                ],
+                "lines": (
+                    [
+                        employer_name,
+                        f"C.C. No.: {employer_nit}",
+                    ]
+                    if es_natural_contratante else
+                    [
+                        employer_name,
+                        f"Rep. Legal: {legal_representative}",
+                        f"C.C. No.: {legal_representative_id}",
+                    ]
+                ),
             },
             {
                 "x_center": page_width - 2.15 * inch,
