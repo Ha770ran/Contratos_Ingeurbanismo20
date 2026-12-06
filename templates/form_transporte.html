@@ -124,6 +124,16 @@
         <h2>Identificación de EL CONTRATANTE</h2>
       </div>
       <div class="row g-3">
+        <!-- Selector de contratante (autollenado; NO se envía en el POST: sin atributo name) -->
+        <div class="col-12">
+          <label for="contratante_selector" class="form-label">Seleccionar Contratante:</label>
+          <select class="form-select" id="contratante_selector">
+            <option value="" selected>— Seleccione una empresa o elija "OTRO" para diligenciar manualmente —</option>
+            <option value="INGEURBANISMO SAS">INGEURBANISMO SAS</option>
+            <option value="ROMBO ESCARLATA SAS">ROMBO ESCARLATA SAS</option>
+            <option value="OTRO">OTRO</option>
+          </select>
+        </div>
         <div class="col-md-6">
           <label for="employer_name" class="form-label">Nombre o Razón Social del Contratante:</label>
           <input type="text" class="form-control" id="employer_name" name="employer_name" value="{{ datos.get('employer_name', 'INGEURBANISMO S.A.S') }}" required>
@@ -162,6 +172,62 @@
         </div>
       </div>
     </section>
+
+    <!-- Autollenado de los datos del Contratante según el selector -->
+    <script>
+    (function () {
+      var DATOS_CONTRATANTE = {
+        "INGEURBANISMO SAS": {
+          employer_name: "INGEURBANISMO SAS",
+          employer_nit: "900474198-8",
+          legal_representative: "ELIANA MARIA ARBELAEZ ALZATE",
+          legal_representative_id: "1038407657",
+          employer_address: "KM 4 VIA DON DIEGO LLANOGRANDE, RIONEGRO",
+          employer_email: "juridica@ingeurbanismo.com"
+        },
+        "ROMBO ESCARLATA SAS": {
+          employer_name: "ROMBO ESCARLATA SAS",
+          employer_nit: "900902510-0",
+          legal_representative: "ELIANA MARIA ARBELAEZ ALZATE",
+          legal_representative_id: "1038407657",
+          employer_address: "KM 4 VIA DON DIEGO LLANOGRANDE, RIONEGRO",
+          employer_email: "juridica@ingeurbanismo.com"
+        }
+      };
+      var CAMPOS = ["employer_name", "employer_nit", "legal_representative",
+                    "legal_representative_id", "employer_address", "employer_email"];
+
+      function setCampo(id, valor) {
+        var el = document.getElementById(id);
+        if (!el) return;  // p. ej. employer_email no existe en algunos formularios
+        el.value = valor;
+        el.dispatchEvent(new Event("input", { bubbles: true }));
+        el.dispatchEvent(new Event("change", { bubbles: true }));
+      }
+
+      function aplicar(opcion) {
+        if (opcion === "OTRO") {
+          CAMPOS.forEach(function (c) { setCampo(c, ""); });
+          return;
+        }
+        var d = DATOS_CONTRATANTE[opcion];
+        if (!d) return;  // opción guía vacía: no hace nada
+        CAMPOS.forEach(function (c) { if (c in d) setCampo(c, d[c]); });
+      }
+
+      document.addEventListener("DOMContentLoaded", function () {
+        var sel = document.getElementById("contratante_selector");
+        if (!sel) return;
+        // Preselección cosmética según el NIT ya cargado (edición / carga desde Word);
+        // NO modifica ningún input (solo ajusta qué opción se ve marcada).
+        var nitEl = document.getElementById("employer_nit");
+        var nit = nitEl ? (nitEl.value || "").replace(/\s/g, "") : "";
+        if (nit === "900474198-8") sel.value = "INGEURBANISMO SAS";
+        else if (nit === "900902510-0") sel.value = "ROMBO ESCARLATA SAS";
+        sel.addEventListener("change", function () { aplicar(sel.value); });
+      });
+    })();
+    </script>
 
     <!-- SECCIÓN: EL TRANSPORTADOR -->
     <section class="form-section">
