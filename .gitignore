@@ -13,6 +13,9 @@ __pycache__/
 # IDE
 .vscode/
 
+# Archivos temporales de Office (bloqueo de Word/Excel)
+~$*
+
 # Excel, PDF, datos
 *.xlsx
 *.xls
