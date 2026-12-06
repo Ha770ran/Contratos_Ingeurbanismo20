@@ -87,6 +87,9 @@ def generar_pdf_prestacion(datos):
     value_fmt = formatear_moneda(datos.get("value", ""))
     advance_value_fmt = formatear_moneda(datos.get("advance_value", ""))
 
+    # Tipo de persona del contratista: 'natural' ajusta la redacción (sin representante legal).
+    es_natural = str(datos.get("contractor_person_type", "")).strip().lower() == "natural"
+
     # --- PÁGINA 1: TÍTULO Y TABLA DE VARIABLES ---
     draw_document_header(c, cursor, "Contrato de Prestación de Servicios Profesionales", doc_ref)
 
@@ -123,6 +126,13 @@ def generar_pdf_prestacion(datos):
         ("Oferta:", datos.get("offer", "")),
         ("Observaciones Especiales:", datos.get("special_observations", "")),
     ]
+    if es_natural:
+        # Persona natural: sin representante legal; la identificación es la cédula del contratista.
+        _sin_rep = {"Representante Legal del Contratista:", "C.C. Representante Legal Contratista:"}
+        data_for_table = [
+            ("C.C. del Contratista:" if lbl == "NIT/C.C. del Contratista:" else lbl, val)
+            for (lbl, val) in data_for_table if lbl not in _sin_rep
+        ]
     tabla = variable_table(data_for_table, col_widths=[2.6 * inch, 4.4 * inch])
     draw_table_flowing(c, cursor, tabla, doc_ref)
 

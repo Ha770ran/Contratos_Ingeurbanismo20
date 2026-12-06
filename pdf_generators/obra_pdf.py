@@ -45,6 +45,9 @@ def generar_pdf_obra(datos):
     value_fmt = formatear_moneda(datos.get("value", ""))
     advance_value_fmt = formatear_moneda(datos.get("advance_value", ""))
 
+    # Tipo de persona del contratista: 'natural' ajusta la redacción (sin representante legal).
+    es_natural = str(datos.get("contractor_person_type", "")).strip().lower() == "natural"
+
     # --- PÁGINA 1: TÍTULO Y TABLA DE VARIABLES ---
     draw_document_header(c, cursor, "Contrato Civil de Obra", doc_ref)
 
@@ -81,6 +84,13 @@ def generar_pdf_obra(datos):
         ("Oferta o Cotización:", datos.get("offer", "")),
         ("Observaciones Especiales:", datos.get("special_observations", "")),
     ]
+    if es_natural:
+        # Persona natural: sin representante legal; el NIT pasa a ser la cédula del contratista.
+        _sin_rep = {"Representante Legal del Contratista:", "C.C. Representante Legal Contratista:"}
+        data_for_table = [
+            ("C.C. del Contratista:" if lbl == "NIT del Contratista:" else lbl, val)
+            for (lbl, val) in data_for_table if lbl not in _sin_rep
+        ]
     tabla = variable_table(data_for_table, col_widths=[2.6 * inch, 4.4 * inch])
     draw_table_flowing(c, cursor, tabla, doc_ref)
 
@@ -612,11 +622,18 @@ def generar_pdf_obra(datos):
             {
                 "x_center": page_width - 2.15 * inch,
                 "role": "FIRMA DEL CONTRATISTA",
-                "lines": [
-                    datos.get("contractor_name", ""),
-                    f"Rep. Legal: {datos.get('legal_representative_contractor', '')}",
-                    f"C.C. No.: {datos.get('legal_representative_contractor_id', '')}",
-                ],
+                "lines": (
+                    [
+                        datos.get("contractor_name", ""),
+                        f"C.C. No.: {datos.get('contractor_id', '')}",
+                    ]
+                    if es_natural else
+                    [
+                        datos.get("contractor_name", ""),
+                        f"Rep. Legal: {datos.get('legal_representative_contractor', '')}",
+                        f"C.C. No.: {datos.get('legal_representative_contractor_id', '')}",
+                    ]
+                ),
             },
         ],
         doc_ref,

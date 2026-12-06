@@ -236,10 +236,61 @@
         <h2>Identificación de EL TRANSPORTADOR</h2>
       </div>
       <div class="row g-3">
+        <!-- Selector tipo de persona del transportador (se persiste: name=contractor_person_type) -->
+        <div class="col-12">
+          <label for="contratista_tipo_persona" class="form-label">Tipo de Persona del Transportador:</label>
+          <select class="form-select" id="contratista_tipo_persona" name="contractor_person_type">
+            <option value="juridica" {% if datos.get('contractor_person_type', 'juridica') != 'natural' %}selected{% endif %}>Persona Jurídica</option>
+            <option value="natural" {% if datos.get('contractor_person_type', 'juridica') == 'natural' %}selected{% endif %}>Persona Natural</option>
+          </select>
+        </div>
         <div class="col-md-6">
           <label for="contractor_name" class="form-label">Nombre o Razón Social del Transportador:</label>
           <input type="text" class="form-control" id="contractor_name" name="contractor_name" value="{{ datos.get('contractor_name', '') }}" required>
         </div>
+        <script>
+        (function () {
+          var REP = ["legal_representative_contractor", "legal_representative_contractor_id"];
+          function toggleRep(natural) {
+            REP.forEach(function (id) {
+              var el = document.getElementById(id);
+              if (!el) return;
+              var col = el.closest(".col-md-6") || el.parentElement;
+              if (col) col.style.display = natural ? "none" : "";
+              if (natural) el.removeAttribute("required");
+              else el.setAttribute("required", "required");
+            });
+          }
+          function relabelId(natural) {
+            var lab = document.querySelector('label[for="contractor_id"]');
+            if (!lab) return;
+            lab.textContent = natural
+              ? lab.textContent.replace(/^NIT\b/, "Cédula")
+              : lab.textContent.replace(/^Cédula\b/, "NIT");
+          }
+          function limpiarRep() {
+            REP.forEach(function (id) {
+              var el = document.getElementById(id);
+              if (!el) return;
+              el.value = "";
+              el.dispatchEvent(new Event("input", { bubbles: true }));
+              el.dispatchEvent(new Event("change", { bubbles: true }));
+            });
+          }
+          function aplicar(tipo, limpiar) {
+            var natural = tipo === "natural";
+            toggleRep(natural);
+            relabelId(natural);
+            if (natural && limpiar) limpiarRep();
+          }
+          document.addEventListener("DOMContentLoaded", function () {
+            var sel = document.getElementById("contratista_tipo_persona");
+            if (!sel) return;
+            aplicar(sel.value, false);  // estado inicial: NO limpia (respeta edición / carga desde Word)
+            sel.addEventListener("change", function () { aplicar(sel.value, true); });
+          });
+        })();
+        </script>
         <div class="col-md-6">
           <label for="contractor_id" class="form-label">NIT del Transportador:</label>
           <input type="text" class="form-control" id="contractor_id" name="contractor_id" value="{{ datos.get('contractor_id', '') }}" required>

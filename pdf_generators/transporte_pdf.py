@@ -135,6 +135,9 @@ def generar_pdf_transporte(datos):
     value_fmt = formatear_moneda(datos.get("value", ""))
     advance_value_fmt = formatear_moneda(datos.get("advance_value", ""))
 
+    # Tipo de persona del transportador: 'natural' ajusta la redacción (sin representante legal).
+    es_natural = str(datos.get("contractor_person_type", "")).strip().lower() == "natural"
+
     # --- PÁGINA 1: TÍTULO Y TABLA DE VARIABLES ---
     draw_document_header(c, cursor, "Contrato de Transporte de Material", doc_ref)
 
@@ -177,6 +180,13 @@ def generar_pdf_transporte(datos):
         ("Anexos del Contrato:", _valor(datos, "contract_annexes")),
         ("Observaciones Especiales:", _valor(datos, "special_observations")),
     ]
+    if es_natural:
+        # Persona natural: sin representante legal; el NIT pasa a ser la cédula del transportador.
+        _sin_rep = {"Representante Legal del Transportador:", "C.C. Representante Legal Transportador:"}
+        data_for_table = [
+            ("C.C. del Transportador:" if lbl == "NIT del Transportador:" else lbl, val)
+            for (lbl, val) in data_for_table if lbl not in _sin_rep
+        ]
     tabla = variable_table(data_for_table, col_widths=[2.8 * inch, 4.2 * inch])
     draw_table_flowing(c, cursor, tabla, doc_ref)
 
@@ -199,15 +209,31 @@ def generar_pdf_transporte(datos):
     )
     draw_paragraph(c, cursor, intro_text, styles["intro"], doc_ref)
 
+    if es_natural:
+        transportador_txt = (
+            f"<b>EL TRANSPORTADOR:</b> {con_name}, mayor de edad, identificado(a) con cédula de ciudadanía "
+            f"N° {con_nit} y con domicilio principal en la ciudad de {con_domicile}.<br/><br/>"
+        )
+        cierre_partes = (
+            "Para los efectos del presente Contrato, las partes antes identificadas se denominarán "
+            "colectivamente Las Partes."
+        )
+    else:
+        transportador_txt = (
+            f"<b>EL TRANSPORTADOR:</b> {con_name} identificado con Nit. N° {con_nit} representado legalmente por "
+            f"{con_rep}, identificado con C.C. {con_rep_id} y con domicilio principal en la ciudad de "
+            f"{con_domicile}.<br/><br/>"
+        )
+        cierre_partes = (
+            "Para los efectos del presente Contrato, las personas jurídicas antes identificadas se denominarán "
+            "colectivamente Las Partes."
+        )
     partes_text = (
         f"<b>EL CONTRATANTE:</b> {emp_name} identificado(a) con Nit. {emp_nit} y con domicilio principal en la "
         f"ciudad de {emp_domicile}, representada legalmente por {emp_rep} mayor de edad e identificado con "
         f"cédula de ciudadanía N° {emp_rep_id}.<br/><br/>"
-        f"<b>EL TRANSPORTADOR:</b> {con_name} identificado con Nit. N° {con_nit} representado legalmente por "
-        f"{con_rep}, identificado con C.C. {con_rep_id} y con domicilio principal en la ciudad de "
-        f"{con_domicile}.<br/><br/>"
-        "Para los efectos del presente Contrato, las personas jurídicas antes identificadas se denominarán "
-        "colectivamente Las Partes."
+        + transportador_txt
+        + cierre_partes
     )
     draw_paragraph(c, cursor, partes_text, styles["clause_body"], doc_ref)
 
@@ -679,11 +705,18 @@ def generar_pdf_transporte(datos):
             {
                 "x_center": page_width - 2.15 * inch,
                 "role": "EL TRANSPORTADOR",
-                "lines": [
-                    _valor(datos, "contractor_name", ""),
-                    f"Rep. Legal: {_valor(datos, 'legal_representative_contractor', '')}",
-                    f"C.C. No.: {_valor(datos, 'legal_representative_contractor_id', '')}",
-                ],
+                "lines": (
+                    [
+                        _valor(datos, "contractor_name", ""),
+                        f"C.C. No.: {_valor(datos, 'contractor_id', '')}",
+                    ]
+                    if es_natural else
+                    [
+                        _valor(datos, "contractor_name", ""),
+                        f"Rep. Legal: {_valor(datos, 'legal_representative_contractor', '')}",
+                        f"C.C. No.: {_valor(datos, 'legal_representative_contractor_id', '')}",
+                    ]
+                ),
             },
         ],
         doc_ref,

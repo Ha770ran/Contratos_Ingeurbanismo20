@@ -45,6 +45,9 @@ def generar_pdf_orden_servicio(datos):
     # Monto formateado a moneda + letras (p. ej. "$ 1.200.000 (UN MILLÓN DOSCIENTOS MIL PESOS M/CTE)")
     value_fmt = formatear_moneda(datos.get("value", ""))
 
+    # Tipo de persona del contratista: 'natural' ajusta la redacción (sin representante legal).
+    es_natural = str(datos.get("contractor_person_type", "")).strip().lower() == "natural"
+
     draw_document_header(c, cursor, "Orden de Prestación de Servicios", doc_ref)
 
     # --- TABLA: DATOS DEL CONTRATANTE ---
@@ -72,6 +75,15 @@ def generar_pdf_orden_servicio(datos):
         [Paragraph("TELÉFONO", styles["cell_label"]), Paragraph(datos.get("contractor_phone", ""), styles["cell_value"])],
         [Paragraph("CORREO ELECTRÓNICO", styles["cell_label"]), Paragraph(datos.get("contractor_email", ""), styles["cell_value"])],
     ]
+    if es_natural:
+        # Persona natural: nombre + cédula, sin representante legal.
+        data_contratista = [
+            [Paragraph("NOMBRE", styles["cell_label"]), Paragraph(datos.get("contractor_name", ""), styles["cell_value"])],
+            [Paragraph("CÉDULA", styles["cell_label"]), Paragraph(datos.get("contractor_id", ""), styles["cell_value"])],
+            [Paragraph("DOMICILIO", styles["cell_label"]), Paragraph(datos.get("contractor_address", ""), styles["cell_value"])],
+            [Paragraph("TELÉFONO", styles["cell_label"]), Paragraph(datos.get("contractor_phone", ""), styles["cell_value"])],
+            [Paragraph("CORREO ELECTRÓNICO", styles["cell_label"]), Paragraph(datos.get("contractor_email", ""), styles["cell_value"])],
+        ]
     tabla_contratista = section_table(data_contratista, col_widths=[2.3 * inch, 4.7 * inch])
     draw_table_flowing(c, cursor, tabla_contratista, doc_ref)
     cursor.y -= 14
@@ -147,7 +159,8 @@ def generar_pdf_orden_servicio(datos):
                 "role": "CONTRATISTA",
                 "lines": [
                     datos.get("contractor_name", ""),
-                    f"NIT/C.C.: {datos.get('contractor_id', '')}",
+                    (f"C.C.: {datos.get('contractor_id', '')}" if es_natural
+                     else f"NIT/C.C.: {datos.get('contractor_id', '')}"),
                 ],
             },
         ],
