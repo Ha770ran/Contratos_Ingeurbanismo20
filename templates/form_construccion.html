@@ -138,6 +138,15 @@
         <h2>Información del Contratista</h2>
       </div>
       <div class="row g-3">
+        <!-- Selector de contratista (autollenado; NO se envía en el POST: sin atributo name) -->
+        <div class="col-12">
+          <label for="contratista_selector" class="form-label">Seleccionar Contratista:</label>
+          <select class="form-select" id="contratista_selector">
+            <option value="" selected>— Seleccione una empresa o elija "OTRO" para diligenciar manualmente —</option>
+            <option value="INGEURBANISMO SAS">INGEURBANISMO SAS</option>
+            <option value="OTRO">OTRO</option>
+          </select>
+        </div>
         <div class="col-md-6">
           <label for="contractor_name" class="form-label">Nombre o Razón Social del Contratista:</label>
           <input type="text" class="form-control" id="contractor_name" name="contractor_name" value="{{ datos.get('contractor_name', '') }}" placeholder="Ej: INGEURBANISMO S.A.S" required>
@@ -168,6 +177,54 @@
         </div>
       </div>
     </section>
+
+    <!-- Autollenado de los datos del Contratista según el selector -->
+    <script>
+    (function () {
+      var DATOS_CONTRATISTA = {
+        "INGEURBANISMO SAS": {
+          contractor_name: "INGEURBANISMO SAS",
+          contractor_id: "900474198-8",
+          legal_representative_contractor: "ELIANA MARIA ARBELAEZ ALZATE",
+          legal_representative_contractor_id: "1038407657",
+          contractor_address: "KM 4 VIA DON DIEGO LLANOGRANDE, RIONEGRO",
+          contractor_email: "juridica@ingeurbanismo.com"
+        }
+      };
+      // Campos que se autocompletan/limpian (NO incluye contractor_phone: se deja intacto).
+      var CAMPOS = ["contractor_name", "contractor_id", "legal_representative_contractor",
+                    "legal_representative_contractor_id", "contractor_address", "contractor_email"];
+
+      function setCampo(id, valor) {
+        var el = document.getElementById(id);
+        if (!el) return;
+        el.value = valor;
+        el.dispatchEvent(new Event("input", { bubbles: true }));
+        el.dispatchEvent(new Event("change", { bubbles: true }));
+      }
+
+      function aplicar(opcion) {
+        if (opcion === "OTRO") {
+          CAMPOS.forEach(function (c) { setCampo(c, ""); });
+          return;
+        }
+        var d = DATOS_CONTRATISTA[opcion];
+        if (!d) return;  // opción guía vacía: no hace nada
+        CAMPOS.forEach(function (c) { if (c in d) setCampo(c, d[c]); });
+      }
+
+      document.addEventListener("DOMContentLoaded", function () {
+        var sel = document.getElementById("contratista_selector");
+        if (!sel) return;
+        // Preselección cosmética según el NIT ya cargado (edición / carga desde Word);
+        // NO modifica ningún input (solo ajusta qué opción se ve marcada).
+        var nitEl = document.getElementById("contractor_id");
+        var nit = nitEl ? (nitEl.value || "").replace(/\s/g, "") : "";
+        if (nit === "900474198-8") sel.value = "INGEURBANISMO SAS";
+        sel.addEventListener("change", function () { aplicar(sel.value); });
+      });
+    })();
+    </script>
 
     <!-- SECCIÓN: ESPECIFICACIONES DE LA OBRA -->
     <section class="form-section">
