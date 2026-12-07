@@ -207,7 +207,7 @@ def generar_pdf_construccion(datos):
     clausulas = [
         (
             "PRIMERA. OBJETO:",
-            f"EL CONTRATISTA se obliga para con EL CONTRATANTE a la construcción de {contract_object} en el "
+            f"EL CONTRATISTA se obliga para con EL CONTRATANTE a desarrollar las siguientes actividades, {contract_object} en el "
             f"lote {lote} de la parcelación {parcelacion}, según las especificaciones contenidas en el "
             f"presente contrato.<br/><br/>",
         ),
