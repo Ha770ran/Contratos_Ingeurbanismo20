@@ -204,29 +204,19 @@ def generar_pdf_construccion(datos):
         )
     bloque_cuotas = "<br/>".join(lineas_cuotas)
 
-    clausulas = [
-        (
-            "PRIMERA. OBJETO:",
-            f"EL CONTRATISTA se obliga para con EL CONTRATANTE a desarrollar las siguientes actividades, {contract_object} en el "
-            f"lote {lote} de la parcelación {parcelacion}, según las especificaciones contenidas en el "
-            f"presente contrato.<br/><br/>",
-        ),
-        (
-            "SEGUNDA. LUGAR DE EJECUCIÓN DE LA OBRA:",
-            f"La obra se ejecutará en la parcelación {parcelacion}, lote {lote}, en el municipio de "
-            f"{project_city}, con un área a construir de {area_m2} m² aproximadamente, en un nivel, según "
-            f"planos suministrados por EL CONTRATANTE.<br/><br/>",
-        ),
-        (
-            "TERCERA. ESPECIFICACIONES DE CONSTRUCCIÓN:",
-            f"Construcción a todo costo de fundaciones, estructura en obra negra y acabados en obra blanca, "
-            f"redes hidrosanitarias, eléctricas y red de gas, cubierta en estructura de madera y teja shingle "
-            f"para vivienda unifamiliar, de acuerdo con el diseño arquitectónico presentado por el propietario "
-            f"y el diseño estructural aprobado por {license_authority}, cumpliendo con la norma sismo "
-            f"resistente colombiana NSR-10.<br/><br/>"
-            f"<b>PARÁGRAFO PRIMERO:</b> La licencia en virtud de la cual se aprobaron las obras contratadas "
-            f"mediante el presente documento corresponde a la resolución número {license_resolution} del "
-            f"{license_date_es}, expedida por {license_authority}.<br/><br/>"
+    # PARÁGRAFO SEGUNDO (Cláusula Tercera): si el usuario diligenció "Características y precios
+    # de los acabados", se usa ese contenido (respetando saltos de línea, escapando caracteres
+    # especiales y con tope de 20 renglones). Si viene vacío (contratos antiguos o sin
+    # diligenciar), se conserva INTACTA la lista fija de la minuta (fallback).
+    _acabados = str(datos.get("acabados_caracteristicas_precios", "") or "").strip()
+    if _acabados:
+        def _esc_rl(s):
+            return s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+        _lineas_ac = _acabados.replace("\r\n", "\n").replace("\r", "\n").split("\n")[:20]
+        _cuerpo_ac = "<br/>".join(_esc_rl(ln) for ln in _lineas_ac)
+        parrafo_segundo = f"<b>PARÁGRAFO SEGUNDO:</b> {_cuerpo_ac}<br/><br/>"
+    else:
+        parrafo_segundo = (
             f"<b>PARÁGRAFO SEGUNDO:</b> Los acabados de obra blanca incluyen lo siguiente:<br/>"
             f"• Bloque arquitectónico, revoque y pintura en fachada, como se describe en los planos "
             f"arquitectónicos.<br/>"
@@ -258,7 +248,33 @@ def generar_pdf_construccion(datos):
             f"• No se incluyen los equipos para el turco.<br/>"
             f"• No se incluyen espejos.<br/>"
             f"• No se incluyen lámparas decorativas.<br/><br/>"
-            f"<b>PARÁGRAFO TERCERO:</b> Todas las redes internas (red hidrosanitaria, red de gas, red eléctrica "
+        )
+
+    clausulas = [
+        (
+            "PRIMERA. OBJETO:",
+            f"EL CONTRATISTA se obliga para con EL CONTRATANTE a desarrollar las siguientes actividades, {contract_object} en el "
+            f"lote {lote} de la parcelación {parcelacion}, según las especificaciones contenidas en el "
+            f"presente contrato.<br/><br/>",
+        ),
+        (
+            "SEGUNDA. LUGAR DE EJECUCIÓN DE LA OBRA:",
+            f"La obra se ejecutará en la parcelación {parcelacion}, lote {lote}, en el municipio de "
+            f"{project_city}, con un área a construir de {area_m2} m² aproximadamente, en un nivel, según "
+            f"planos suministrados por EL CONTRATANTE.<br/><br/>",
+        ),
+        (
+            "TERCERA. ESPECIFICACIONES DE CONSTRUCCIÓN:",
+            f"Construcción a todo costo de fundaciones, estructura en obra negra y acabados en obra blanca, "
+            f"redes hidrosanitarias, eléctricas y red de gas, cubierta en estructura de madera y teja shingle "
+            f"para vivienda unifamiliar, de acuerdo con el diseño arquitectónico presentado por el propietario "
+            f"y el diseño estructural aprobado por {license_authority}, cumpliendo con la norma sismo "
+            f"resistente colombiana NSR-10.<br/><br/>"
+            f"<b>PARÁGRAFO PRIMERO:</b> La licencia en virtud de la cual se aprobaron las obras contratadas "
+            f"mediante el presente documento corresponde a la resolución número {license_resolution} del "
+            f"{license_date_es}, expedida por {license_authority}.<br/><br/>"
+            + parrafo_segundo
+            + f"<b>PARÁGRAFO TERCERO:</b> Todas las redes internas (red hidrosanitaria, red de gas, red eléctrica "
             f"y ductos de telecomunicaciones) serán instaladas por EL CONTRATISTA hasta la fachada de la "
             f"vivienda. La conexión entre este punto y los medidores correspondientes, así como el pago de "
             f"certificaciones, derechos de conexión y demás obras civiles externas necesarias para su "

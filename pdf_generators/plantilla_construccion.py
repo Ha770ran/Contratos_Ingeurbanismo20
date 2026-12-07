@@ -45,6 +45,8 @@ CONSTRUCCION_CAMPOS = [
     ("license_resolution", "Resolución de Licencia de Construcción (N.º)", "Opcional"),
     ("license_date", "Fecha de la Resolución de Licencia (AAAA-MM-DD)", "Opcional. Ej: 2026-10-01"),
     ("license_authority", "Autoridad que Expide la Licencia (Curaduría)", "Opcional"),
+    ("acabados_caracteristicas_precios", "Características y precios de los acabados",
+     "Un ítem por renglón; hasta 20 renglones"),
     # --- Condiciones económicas ---
     ("value_per_m2", "Valor por Metro Cuadrado (solo números)", "Ej: 3700000"),
     ("value", "Valor Total Aproximado del Contrato (solo números)", "Ej: 1167757000"),
@@ -66,6 +68,9 @@ _DATE_FIELDS = {"contract_date", "license_date", "start_date", "end_date"}
 # Campos cuyo valor debe quedar como número plano para los <input type="number">.
 # NOTA: 'area_m2' se deja como texto porque admite decimales (p. ej. 315.61).
 _NUMERIC_FIELDS = {"value_per_m2", "value", "advance_value", "monthly_payment", "num_installments"}
+# Campos multilínea: conservan los saltos de línea (máx. 20 renglones) al leer el .docx.
+_MULTILINE_FIELDS = {"acabados_caracteristicas_precios"}
+_MAX_LINEAS_ACABADOS = 20
 
 NOMBRE_PLANTILLA = "Solicitud_Contrato_Construccion.docx"
 _SUBTITULO = "Solicitud de Contrato de Construcción"
@@ -78,4 +83,7 @@ def generar_plantilla_construccion(destino):
 
 def extraer_datos_construccion(origen):
     """Lee un .docx diligenciado y devuelve {nombre_input: valor} para pre-llenar el formulario."""
-    return extraer_datos(origen, CONSTRUCCION_CAMPOS, _DATE_FIELDS, _NUMERIC_FIELDS)
+    return extraer_datos(
+        origen, CONSTRUCCION_CAMPOS, _DATE_FIELDS, _NUMERIC_FIELDS,
+        multiline_fields=_MULTILINE_FIELDS, max_lineas=_MAX_LINEAS_ACABADOS,
+    )

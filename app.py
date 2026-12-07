@@ -298,6 +298,18 @@ def _normalizar_numero(valor):
     return num
 
 
+# Máximo de renglones del campo multilínea "Características y precios de los acabados" (Construcción).
+MAX_LINEAS_ACABADOS = 20
+
+
+def _cap_lineas(texto, max_lineas=MAX_LINEAS_ACABADOS):
+    """Recorta un texto a 'max_lineas' renglones (normaliza CRLF). Seguro ante None/no-str."""
+    s = "" if texto is None else str(texto)
+    s = s.replace("\r\n", "\n").replace("\r", "\n")
+    lineas = s.split("\n")
+    return s if len(lineas) <= max_lineas else "\n".join(lineas[:max_lineas])
+
+
 def _fecha_iso(valor):
     """Devuelve una fecha en formato 'YYYY-MM-DD' apta para <input type="date">."""
     if isinstance(valor, (pd.Timestamp, datetime, date)):
@@ -1501,6 +1513,9 @@ def editar_contrato(contract_number):
     datos = request.form.to_dict()
     datos.pop("is_edit", None)                # marca de control, no es columna
     datos["tipo_contrato"] = tipo             # el tipo no cambia en edición
+    # Recorte seguro a 20 renglones del campo multilínea de acabados (solo si viene en el POST).
+    if "acabados_caracteristicas_precios" in datos:
+        datos["acabados_caracteristicas_precios"] = _cap_lineas(datos["acabados_caracteristicas_precios"])
     # Conserva el estado actual del contrato (el formulario no lo incluye).
     estado_actual = df.at[idx, "contract_status"] if "contract_status" in df.columns else DEFAULT_CONTRACT_STATUS
     datos["contract_status"] = DEFAULT_CONTRACT_STATUS if pd.isna(estado_actual) else str(estado_actual)
@@ -1564,6 +1579,9 @@ def create_construccion():
     datos = request.form.to_dict()  # incluye start_date y end_date enviados por el formulario
     datos['tipo_contrato'] = 'Construcción' # Añadir tipo de contrato
     datos['contract_status'] = DEFAULT_CONTRACT_STATUS  # Estado inicial del contrato
+    # Recorte seguro a 20 renglones del campo multilínea de acabados (si viene en el POST).
+    if "acabados_caracteristicas_precios" in datos:
+        datos["acabados_caracteristicas_precios"] = _cap_lineas(datos["acabados_caracteristicas_precios"])
     generar_pdf_construccion(datos)  # el PDF formatea internamente los montos numéricos a letras
 
     # Guardar en Excel la versión formateada (cifra + letras) de los montos

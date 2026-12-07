@@ -335,8 +335,38 @@
           <label for="license_authority" class="form-label">Autoridad que Expide la Licencia (Curaduría):</label>
           <input type="text" class="form-control" id="license_authority" name="license_authority" value="{{ datos.get('license_authority', '') }}" placeholder="Ej: Curaduría Segunda del municipio de Envigado">
         </div>
+        <!-- Características y precios de los acabados (multilínea, máx. 20 renglones) -->
+        <div class="col-12">
+          <label for="acabados_caracteristicas_precios" class="form-label">Características y precios de los acabados <span class="text-muted">(máx. 20 renglones)</span>:</label>
+          <textarea class="form-control" id="acabados_caracteristicas_precios" name="acabados_caracteristicas_precios" rows="10" placeholder="Un ítem por renglón. Ej:&#10;• Enchape de pisos internos en porcelanato (máx. $90.000/m²)&#10;• Mesón de cocina en granito natural">{{ datos.get('acabados_caracteristicas_precios', '') }}</textarea>
+          <div class="form-text" id="acabados_contador">0 / 20 renglones</div>
+        </div>
       </div>
     </section>
+
+    <!-- Límite de 20 renglones para "Características y precios de los acabados" -->
+    <script>
+    (function () {
+      var ta = document.getElementById("acabados_caracteristicas_precios");
+      var info = document.getElementById("acabados_contador");
+      if (!ta) return;
+      var MAX = 20;
+      function recortar() {
+        var lineas = ta.value.split("\n");
+        if (lineas.length > MAX) {
+          lineas = lineas.slice(0, MAX);
+          ta.value = lineas.join("\n");
+        }
+        if (info) {
+          var n = ta.value === "" ? 0 : ta.value.split("\n").length;
+          info.textContent = n + " / " + MAX + " renglones" + (n >= MAX ? " (límite alcanzado)" : "");
+          info.classList.toggle("text-danger", n >= MAX);
+        }
+      }
+      ta.addEventListener("input", recortar);
+      recortar();
+    })();
+    </script>
 
     <!-- SECCIÓN: CONDICIONES ECONÓMICAS -->
     <section class="form-section">

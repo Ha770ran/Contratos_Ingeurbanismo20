@@ -205,7 +205,8 @@ def generar_plantilla(destino, subtitulo, campos):
     return destino
 
 
-def extraer_datos(origen, campos, date_fields=None, numeric_fields=None, payment_field="payment_frequency"):
+def extraer_datos(origen, campos, date_fields=None, numeric_fields=None, payment_field="payment_frequency",
+                  multiline_fields=None, max_lineas=20):
     """Lee un .docx diligenciado y devuelve {nombre_input: valor} para pre-llenar el formulario.
 
     Recorre todas las tablas emparejando la 1ª celda (etiqueta) con el nombre de campo
@@ -226,6 +227,7 @@ def extraer_datos(origen, campos, date_fields=None, numeric_fields=None, payment
 
     date_fields = date_fields or set()
     numeric_fields = numeric_fields or set()
+    multiline_fields = multiline_fields or set()
     label_a_name = construir_label_map(campos)
 
     doc = Document(origen)
@@ -239,16 +241,21 @@ def extraer_datos(origen, campos, date_fields=None, numeric_fields=None, payment
             if not etiqueta or etiqueta not in label_a_name:
                 continue  # encabezado "campo/dato requerido" u otra fila ajena
             name = label_a_name[etiqueta]
-            valor = (fila.cells[1].text or "").strip()
-            valor = re.sub(r"\s+", " ", valor).strip()  # colapsa espacios/saltos
-            if not valor:
-                continue
-            if name in date_fields:
-                valor = normalizar_fecha(valor)
-            elif name in numeric_fields:
-                valor = normalizar_numero(valor)
-            elif name == payment_field:
-                valor = normalizar_pago(valor)
+            crudo = fila.cells[1].text or ""
+            if name in multiline_fields:
+                # Campo multilínea: preserva los saltos de línea. Normaliza espacios
+                # dentro de cada renglón, descarta renglones vacíos y recorta al tope.
+                lineas = [re.sub(r"[ \t]+", " ", ln).strip() for ln in crudo.splitlines()]
+                lineas = [ln for ln in lineas if ln]
+                valor = "\n".join(lineas[:max_lineas])
+            else:
+                valor = re.sub(r"\s+", " ", crudo).strip()  # colapsa espacios/saltos
+                if name in date_fields:
+                    valor = normalizar_fecha(valor)
+                elif name in numeric_fields:
+                    valor = normalizar_numero(valor)
+                elif name == payment_field:
+                    valor = normalizar_pago(valor)
             if valor != "":
                 datos[name] = valor
 
