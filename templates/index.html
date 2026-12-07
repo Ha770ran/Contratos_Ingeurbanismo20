@@ -202,7 +202,26 @@
   }
   .avc-btn-close:hover { background: #082a45; }
   @media (max-width: 576px) { #avc-fab { right: 12px; bottom: 100px; font-size: .82rem; } }
+
+  /* Aviso verde "Último contrato", justo arriba del globo de vencimiento */
+  #reciente-contrato-aviso {
+    position: fixed; right: 20px; bottom: 195px; z-index: 1050;
+    display: inline-flex; align-items: center; gap: .5rem;
+    padding: .55rem .9rem; border-radius: 999px;
+    background: #198754; color: #fff;
+    font-family: var(--font-sans, "Segoe UI", sans-serif);
+    font-size: .85rem; font-weight: 600;
+    box-shadow: 0 8px 22px rgba(0,0,0,.22);
+  }
+  @media (max-width: 576px) { #reciente-contrato-aviso { right: 12px; bottom: 150px; font-size: .78rem; } }
 </style>
+
+{% if reciente_contrato %}
+<div id="reciente-contrato-aviso" title="Contrato más recientemente generado (para saber cuál número/año sigue)">
+  <i class="bi bi-check-circle-fill"></i>
+  Reciente contrato generado número {{ reciente_contrato.numero }}{% if reciente_contrato.anio %} del año {{ reciente_contrato.anio }}{% endif %}
+</div>
+{% endif %}
 
 <button id="avc-fab" class="{{ 'avc-warn' if alertas_vencimiento_count > 0 else 'avc-ok' }}"
         onclick="avcOpen()" title="Contratos próximos a vencer">

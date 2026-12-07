@@ -350,6 +350,30 @@ def _fecha_iso(valor):
     return m.group(1) if m else s
 
 
+def _clave_natural_contrato(valor):
+    """Clave de orden NATURAL para 'contract_number' (normaliza 8.0 -> '8').
+
+    Divide el número en tramos de dígitos/texto para que "2" vaya antes que "10" y
+    los códigos mixtos (p. ej. 'CS-2024-005') se ordenen de forma estable. Los números
+    puros van antes que los que contienen letras; los vacíos quedan al final.
+    """
+    s = _normalizar_numero(valor)
+    if not s:
+        return (1, ())
+    partes = re.findall(r"\d+|\D+", s)
+    clave = tuple((0, int(p)) if p.isdigit() else (1, p.lower()) for p in partes)
+    return (0, clave)
+
+
+def _clave_fecha_orden(valor):
+    """Clave de orden para fechas: válidas (AAAA-MM-DD) en orden cronológico; las vacías
+    o no interpretables quedan al final. No muta el valor original."""
+    iso = _fecha_iso(valor)
+    if re.match(r"\d{4}-\d{2}-\d{2}", str(iso)):
+        return (0, str(iso))
+    return (1, str(iso))
+
+
 def _clase_fila_semaforo(contract_status, end_date_value, hoy=None):
     """Devuelve la clase CSS de semaforización de una fila según el estado y la fecha de fin.
 
@@ -658,6 +682,45 @@ def inject_alertas_vencimiento():
         print(f"[Alerta vencimiento] No se pudo calcular el listado: {e}")
         alertas = []
     return {"alertas_vencimiento": alertas, "alertas_vencimiento_count": len(alertas)}
+
+
+@app.context_processor
+def inject_reciente_contrato():
+    """Pone a disposición de TODAS las plantillas el contrato MÁS RECIENTEMENTE GENERADO,
+    con su año, para que el usuario sepa cuál fue el último creado y cuál consecutivo sigue.
+
+    Criterio: la ÚLTIMA fila registrada en 'contracts.xlsx' (orden de creación: las filas
+    nuevas se agregan al final). Si la última no tiene número, se toma la última fila con
+    número (de abajo hacia arriba), evitando que un número alto antiguo confunda. El año se
+    extrae de ese mismo contrato: 'contract_date' -> 'signature_date' -> 'start_date' ->
+    'end_date'. Lectura segura; sin contratos o ante error devuelve None (nunca rompe).
+    """
+    excel_file = "contracts.xlsx"
+    try:
+        if not os.path.exists(excel_file):
+            return {"reciente_contrato": None}
+        df = pd.read_excel(excel_file).fillna("")
+        if df.empty or "contract_number" not in df.columns:
+            return {"reciente_contrato": None}
+        # Recorre de la última fila hacia la primera y toma la primera con número no vacío.
+        mejor_rec, mejor_numero = None, None
+        for rec in reversed(df.to_dict(orient="records")):
+            numero = _normalizar_numero(rec.get("contract_number", ""))
+            if numero:
+                mejor_rec, mejor_numero = rec, numero
+                break
+        if mejor_rec is None:
+            return {"reciente_contrato": None}
+        anio = ""
+        for campo in ("contract_date", "signature_date", "start_date", "end_date"):
+            m = re.search(r"(\d{4})", str(_fecha_iso(mejor_rec.get(campo, ""))))
+            if m:
+                anio = m.group(1)
+                break
+        return {"reciente_contrato": {"numero": mejor_numero, "anio": anio}}
+    except Exception as e:
+        print(f"[Reciente contrato] No se pudo calcular: {e}")
+        return {"reciente_contrato": None}
 
 
 @app.route("/")
@@ -1284,6 +1347,13 @@ def tabla_contratos():
                 if _col not in df.columns:
                     df[_col] = ""
             records = df.to_dict(orient="records")
+            # Orden de PRESENTACIÓN (solo en memoria; NO reordena ni reescribe el Excel, ni
+            # afecta el orden A..I de Google Sheets): por número de contrato (natural) y luego
+            # por fecha de inicio, ascendente. 'pdf_info' se arma después, en este mismo orden.
+            records.sort(key=lambda r: (
+                _clave_natural_contrato(r.get("contract_number", "")),
+                _clave_fecha_orden(r.get("start_date", "")),
+            ))
             # Columnas crudas del historial de Otrosíes que se ocultan del listado dinámico
             # (se muestran consolidadas en la columna 'Otrosíes').
             hidden_cols = [c for c in df.columns if _OTROSI_COL_RE.match(str(c))]
