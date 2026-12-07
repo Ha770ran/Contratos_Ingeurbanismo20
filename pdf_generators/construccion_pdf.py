@@ -152,6 +152,41 @@ def generar_pdf_construccion(datos):
             ("C.C. del Contratante:" if lbl == "NIT del Contratante:" else lbl, val)
             for (lbl, val) in data_for_table if lbl not in _sin_rep
         ]
+
+    # --- Pólizas y Garantías (opcionales) ---
+    # Solo se reflejan las pólizas diligenciadas: filas para el cuadro de variables y un
+    # resumen para la cláusula DÉCIMA. Si no hay ninguna (contratos antiguos), no se agrega
+    # nada, de modo que el documento queda idéntico al anterior.
+    def _esc_xml(s):
+        return str(s).replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+
+    _polizas_def = [
+        ("Póliza de Cumplimiento:", "Cumplimiento", datos.get("warranties_cum", "")),
+        ("Póliza de Anticipo:", "Anticipo", datos.get("warranties_ant", "")),
+        ("Póliza de Amparo de Salarios y Prestaciones Sociales:",
+         "Amparo de Salarios y Prestaciones Sociales", datos.get("warranties_amp_sal", "")),
+        ("Póliza de Responsabilidad Civil Extracontractual:",
+         "Responsabilidad Civil Extracontractual", datos.get("warranties_rce", "")),
+        ("Póliza de Calidad:", "Calidad", datos.get("warranties_cal", "")),
+        ("Otras Pólizas:", "Otras", datos.get("warranties_other", "")),
+    ]
+    _polizas_rows = [(etq, str(v).strip()) for (etq, _n, v) in _polizas_def if str(v).strip()]
+    _polizas_items = [(n, str(v).strip()) for (_etq, n, v) in _polizas_def if str(v).strip()]
+    if _polizas_items:
+        _resumen_pol = "; ".join(f"{n}: {_esc_xml(v)}" for (n, v) in _polizas_items)
+        polizas_dec_extra = (
+            f"<b>PARÁGRAFO CUARTO:</b> Las pólizas y garantías específicas requeridas en el presente "
+            f"contrato, según lo diligenciado por las partes, son las siguientes — {_resumen_pol}.<br/><br/>"
+        )
+    else:
+        polizas_dec_extra = ""
+    if _polizas_rows:
+        _idx_obs = next(
+            (i for i, (l, _) in enumerate(data_for_table) if l == "Observaciones Especiales:"),
+            len(data_for_table),
+        )
+        data_for_table[_idx_obs:_idx_obs] = _polizas_rows
+
     tabla = variable_table(data_for_table, col_widths=[2.6 * inch, 4.4 * inch])
     draw_table_flowing(c, cursor, tabla, doc_ref)
 
@@ -181,13 +216,23 @@ def generar_pdf_construccion(datos):
     # --- CLÁUSULAS (flujo continuo, sin salto de página forzado) ---
     cursor.y -= 4
 
-    # Porcentaje del anticipo respecto del valor total (si ambos son numéricos).
-    adv_n, val_n = _num(datos.get("advance_value")), _num(datos.get("value"))
-    if adv_n and val_n:
-        pct = round(adv_n / val_n * 100, 1)
-        pct_txt = f", equivalente al {pct}% del valor del contrato"
+    # Porcentaje de anticipo para la Cláusula Novena.
+    # Prioridad: el porcentaje diligenciado por el usuario ('advance_percentage', sin %).
+    # Fallback (contratos antiguos sin ese campo): se deduce del anticipo y el valor total.
+    _pct_raw = str(datos.get("advance_percentage", "") or "").strip().replace("%", "").replace(",", ".")
+    pct_txt = ""
+    if _pct_raw:
+        try:
+            _pctf = float(_pct_raw)
+            _pct_str = str(int(_pctf)) if _pctf == int(_pctf) else ("%s" % _pctf).rstrip("0").rstrip(".")
+            pct_txt = f", equivalente al {_pct_str}% del valor del contrato"
+        except ValueError:
+            pct_txt = ""
     else:
-        pct_txt = ""
+        adv_n, val_n = _num(datos.get("advance_value")), _num(datos.get("value"))
+        if adv_n and val_n:
+            pct = round(adv_n / val_n * 100, 1)
+            pct_txt = f", equivalente al {pct}% del valor del contrato"
 
     # Cuotas mensuales dinámicas.
     try:
@@ -436,7 +481,8 @@ def generar_pdf_construccion(datos):
             "deberá ampliar las pólizas establecidas en la presente cláusula, en los mismos términos y "
             "condiciones.<br/><br/>"
             "<b>PARÁGRAFO TERCERO:</b> EL CONTRATISTA deberá entregar copia de las pólizas y el comprobante de "
-            "las primas pagadas a la aseguradora antes de recibir el primer anticipo.<br/><br/>",
+            "las primas pagadas a la aseguradora antes de recibir el primer anticipo.<br/><br/>"
+            + polizas_dec_extra,
         ),
         (
             "DÉCIMA PRIMERA. CAUSALES DE TERMINACIÓN:",

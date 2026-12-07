@@ -310,6 +310,26 @@ def _cap_lineas(texto, max_lineas=MAX_LINEAS_ACABADOS):
     return s if len(lineas) <= max_lineas else "\n".join(lineas[:max_lineas])
 
 
+def _recalcular_anticipo(datos):
+    """Construcción: fija 'advance_value' = round(value * advance_percentage / 100).
+
+    Cálculo determinista en el servidor (no depende del JS). Solo actúa si viene un
+    'advance_percentage' válido y 'value' numérico; en otro caso deja 'advance_value'
+    tal como llegó (compatibilidad con el flujo anterior y contratos sin porcentaje).
+    """
+    pct_raw = str(datos.get("advance_percentage", "") or "").strip().replace("%", "").replace(",", ".")
+    if not pct_raw:
+        return
+    val = _monto_a_numero(datos.get("value", ""))
+    if not val:
+        return
+    try:
+        pct = float(pct_raw)
+    except ValueError:
+        return
+    datos["advance_value"] = str(int(round(int(val) * pct / 100.0)))
+
+
 def _fecha_iso(valor):
     """Devuelve una fecha en formato 'YYYY-MM-DD' apta para <input type="date">."""
     if isinstance(valor, (pd.Timestamp, datetime, date)):
@@ -1516,6 +1536,8 @@ def editar_contrato(contract_number):
     # Recorte seguro a 20 renglones del campo multilínea de acabados (solo si viene en el POST).
     if "acabados_caracteristicas_precios" in datos:
         datos["acabados_caracteristicas_precios"] = _cap_lineas(datos["acabados_caracteristicas_precios"])
+    # Anticipo calculado en servidor a partir del porcentaje (solo si viene 'advance_percentage').
+    _recalcular_anticipo(datos)
     # Conserva el estado actual del contrato (el formulario no lo incluye).
     estado_actual = df.at[idx, "contract_status"] if "contract_status" in df.columns else DEFAULT_CONTRACT_STATUS
     datos["contract_status"] = DEFAULT_CONTRACT_STATUS if pd.isna(estado_actual) else str(estado_actual)
@@ -1582,6 +1604,8 @@ def create_construccion():
     # Recorte seguro a 20 renglones del campo multilínea de acabados (si viene en el POST).
     if "acabados_caracteristicas_precios" in datos:
         datos["acabados_caracteristicas_precios"] = _cap_lineas(datos["acabados_caracteristicas_precios"])
+    # Anticipo calculado en servidor a partir del porcentaje (determinista, no depende del JS).
+    _recalcular_anticipo(datos)
     generar_pdf_construccion(datos)  # el PDF formatea internamente los montos numéricos a letras
 
     # Guardar en Excel la versión formateada (cifra + letras) de los montos

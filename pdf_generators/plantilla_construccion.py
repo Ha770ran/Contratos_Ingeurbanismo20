@@ -50,7 +50,7 @@ CONSTRUCCION_CAMPOS = [
     # --- Condiciones económicas ---
     ("value_per_m2", "Valor por Metro Cuadrado (solo números)", "Ej: 3700000"),
     ("value", "Valor Total Aproximado del Contrato (solo números)", "Ej: 1167757000"),
-    ("advance_value", "Valor del Anticipo (solo números)", "Ej: 300000000"),
+    ("advance_percentage", "Porcentaje de Anticipo (solo números, sin %)", "Ej: 30"),
     ("monthly_payment", "Valor de la Cuota Mensual (solo números)", "Ej: 108469625"),
     ("num_installments", "Número de Cuotas Mensuales", "Ej: 8"),
     # --- Duración y firma ---
@@ -58,6 +58,13 @@ CONSTRUCCION_CAMPOS = [
     ("start_date", "Fecha de Inicio del Contrato (AAAA-MM-DD)", "Ej: 2026-12-01"),
     ("end_date", "Fecha de Finalización del Contrato (AAAA-MM-DD)", "Ej: 2027-08-01"),
     ("signing_city", "Municipio de Firma", "Ej: Rionegro"),
+    # --- Pólizas y garantías ---
+    ("warranties_cum", "Póliza de Cumplimiento del Contrato", ""),
+    ("warranties_ant", "Póliza de Anticipo", ""),
+    ("warranties_amp_sal", "Póliza de Amparo de Salarios y Prestaciones Sociales", ""),
+    ("warranties_rce", "Póliza de Responsabilidad Civil Extracontractual", ""),
+    ("warranties_cal", "Póliza de Calidad", ""),
+    ("warranties_other", "Otras Pólizas", "Escriba 'No aplica' si no hay"),
     # --- Condiciones especiales ---
     ("offer", "Número de la Oferta Comercial o Cotización", "Opcional"),
     ("special_observations", "Observaciones Especiales", "Opcional"),

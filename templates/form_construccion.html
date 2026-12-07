@@ -384,8 +384,13 @@
           <input type="number" min="0" step="1" class="form-control" id="value" name="value" value="{{ datos.get('value', '') }}" placeholder="Ej: 1167757000" required>
         </div>
         <div class="col-md-6">
-          <label for="advance_value" class="form-label">Valor del Anticipo (solo números):</label>
-          <input type="number" min="0" step="1" class="form-control" id="advance_value" name="advance_value" value="{{ datos.get('advance_value', '') }}" placeholder="Ej: 300000000" required>
+          <label for="advance_percentage" class="form-label">Porcentaje de Anticipo (%):</label>
+          <input type="number" min="0" max="100" step="0.1" class="form-control" id="advance_percentage" name="advance_percentage" value="{{ datos.get('advance_percentage', '') }}" placeholder="Ej: 30" required>
+        </div>
+        <div class="col-md-6">
+          <label for="advance_value" class="form-label">Valor del Anticipo (calculado automáticamente):</label>
+          <input type="number" class="form-control" id="advance_value" name="advance_value" value="{{ datos.get('advance_value', '') }}" placeholder="Se calcula con % × valor del contrato" readonly>
+          <div class="form-text" id="advance_value_preview"></div>
         </div>
         <div class="col-md-6">
           <label for="monthly_payment" class="form-label">Valor de la Cuota Mensual (solo números):</label>
@@ -397,6 +402,35 @@
         </div>
       </div>
     </section>
+
+    <!-- Cálculo automático del Valor del Anticipo = valor del contrato × % de anticipo -->
+    <script>
+    (function () {
+      var valEl = document.getElementById("value");
+      var pctEl = document.getElementById("advance_percentage");
+      var advEl = document.getElementById("advance_value");
+      var prev = document.getElementById("advance_value_preview");
+      if (!valEl || !pctEl || !advEl) return;
+      function fmtCOP(n) {
+        try { return "$ " + Number(n).toLocaleString("es-CO"); } catch (e) { return "$ " + n; }
+      }
+      function calc() {
+        var v = parseFloat((valEl.value || "").toString().replace(/[^0-9.]/g, ""));
+        var p = parseFloat((pctEl.value || "").toString().replace(",", "."));
+        if (!isFinite(v) || !isFinite(p)) {
+          advEl.value = "";
+          if (prev) prev.textContent = "";
+          return;
+        }
+        var anticipo = Math.round(v * p / 100);
+        advEl.value = anticipo;
+        if (prev) prev.textContent = "≈ " + fmtCOP(anticipo) + "  (" + p + "% de " + fmtCOP(v) + ")";
+      }
+      valEl.addEventListener("input", calc);
+      pctEl.addEventListener("input", calc);
+      calc();  // al cargar: calcula vista previa respetando lo precargado (edición / Word)
+    })();
+    </script>
 
     <!-- SECCIÓN: DURACIÓN Y FIRMA -->
     <section class="form-section">
@@ -420,6 +454,40 @@
         <div class="col-md-6">
           <label for="signing_city" class="form-label">Municipio de Firma:</label>
           <input type="text" class="form-control" id="signing_city" name="signing_city" value="{{ datos.get('signing_city', '') }}" placeholder="Ej: Rionegro" required>
+        </div>
+      </div>
+    </section>
+
+    <!-- SECCIÓN: PÓLIZAS Y GARANTÍAS -->
+    <section class="form-section">
+      <div class="form-section-head">
+        <span class="section-num"><i class="bi bi-shield-check"></i></span>
+        <h2>Pólizas y Garantías</h2>
+      </div>
+      <div class="row g-3">
+        <div class="col-md-6">
+          <label for="warranties_cum" class="form-label">Póliza de Cumplimiento del Contrato:</label>
+          <input type="text" class="form-control" id="warranties_cum" name="warranties_cum" value="{{ datos.get('warranties_cum', '') }}">
+        </div>
+        <div class="col-md-6">
+          <label for="warranties_ant" class="form-label">Póliza de Anticipo:</label>
+          <input type="text" class="form-control" id="warranties_ant" name="warranties_ant" value="{{ datos.get('warranties_ant', '') }}">
+        </div>
+        <div class="col-md-6">
+          <label for="warranties_amp_sal" class="form-label">Póliza de Amparo de Salarios y Prestaciones Sociales:</label>
+          <input type="text" class="form-control" id="warranties_amp_sal" name="warranties_amp_sal" value="{{ datos.get('warranties_amp_sal', '') }}">
+        </div>
+        <div class="col-md-6">
+          <label for="warranties_rce" class="form-label">Póliza de Responsabilidad Civil Extracontractual:</label>
+          <input type="text" class="form-control" id="warranties_rce" name="warranties_rce" value="{{ datos.get('warranties_rce', '') }}">
+        </div>
+        <div class="col-md-6">
+          <label for="warranties_cal" class="form-label">Póliza de Calidad:</label>
+          <input type="text" class="form-control" id="warranties_cal" name="warranties_cal" value="{{ datos.get('warranties_cal', '') }}">
+        </div>
+        <div class="col-md-6">
+          <label for="warranties_other" class="form-label">Otras Pólizas:</label>
+          <input type="text" class="form-control" id="warranties_other" name="warranties_other" value="{{ datos.get('warranties_other', '') }}">
         </div>
       </div>
     </section>
