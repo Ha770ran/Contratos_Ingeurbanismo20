@@ -81,6 +81,13 @@ def generar_pdf_construccion(datos):
     advance_value_fmt = formatear_moneda(datos.get("advance_value", ""))
     monthly_payment_fmt = formatear_moneda(datos.get("monthly_payment", ""))
 
+    # Opción de anticipo: 'pago_anticipado' (por defecto / contratos antiguos), 'anticipo'
+    # o 'sin_anticipo'. En 'sin_anticipo' no se menciona anticipo en ninguna parte.
+    _advance_option = str(datos.get("advance_option", "") or "").strip().lower().replace(" ", "_")
+    if _advance_option not in ("anticipo", "pago_anticipado", "sin_anticipo"):
+        _advance_option = "pago_anticipado"
+    _sin_anticipo = _advance_option == "sin_anticipo"
+
     # --- Variables de obra / partes ---
     contract_object = datos.get("contract_object", "[Objeto no especificado]")
     parcelacion = datos.get("parcelacion", "[Parcelación no especificada]")
@@ -153,6 +160,10 @@ def generar_pdf_construccion(datos):
             for (lbl, val) in data_for_table if lbl not in _sin_rep
         ]
 
+    # Con 'sin_anticipo' se elimina la fila "Valor del Anticipo:" del cuadro de variables.
+    if _sin_anticipo:
+        data_for_table = [(l, v) for (l, v) in data_for_table if l != "Valor del Anticipo:"]
+
     # --- Pólizas y Garantías (opcionales) ---
     # Solo se reflejan las pólizas diligenciadas: filas para el cuadro de variables y un
     # resumen para la cláusula DÉCIMA. Si no hay ninguna (contratos antiguos), no se agrega
@@ -170,8 +181,14 @@ def generar_pdf_construccion(datos):
         ("Póliza de Calidad:", "Calidad", datos.get("warranties_cal", "")),
         ("Otras Pólizas:", "Otras", datos.get("warranties_other", "")),
     ]
-    _polizas_rows = [(etq, str(v).strip()) for (etq, _n, v) in _polizas_def if str(v).strip()]
-    _polizas_items = [(n, str(v).strip()) for (_etq, n, v) in _polizas_def if str(v).strip()]
+    def _poliza_visible(etq, v):
+        # Con 'sin_anticipo' se oculta la Póliza de Anticipo aunque tuviera valor.
+        if _sin_anticipo and etq == "Póliza de Anticipo:":
+            return False
+        return bool(str(v).strip())
+
+    _polizas_rows = [(etq, str(v).strip()) for (etq, _n, v) in _polizas_def if _poliza_visible(etq, v)]
+    _polizas_items = [(n, str(v).strip()) for (etq, n, v) in _polizas_def if _poliza_visible(etq, v)]
     if _polizas_items:
         _resumen_pol = "; ".join(f"{n}: {_esc_xml(v)}" for (n, v) in _polizas_items)
         polizas_dec_extra = (
@@ -295,6 +312,38 @@ def generar_pdf_construccion(datos):
             f"• No se incluyen lámparas decorativas.<br/><br/>"
         )
 
+    # --- Redacción condicional según la opción de anticipo ---
+    if _sin_anticipo:
+        octava_inicio = "después de la firma del acta de inicio"
+        novena_intro = "Las partes acuerdan las siguientes formas de pago establecidas en el presente contrato:"
+        novena_primer_item = (
+            "• LOS CONTRATANTES pagarán a EL CONTRATISTA el valor pactado en el presente contrato.<br/>"
+        )
+        garantia_anticipo_txt = ""
+        _primer_anticipo_txt = "antes de recibir el primer pago"
+    else:
+        octava_inicio = "después del pago del anticipo"
+        novena_intro = "Las partes acuerdan las siguientes formas de pago:"
+        if _advance_option == "anticipo":
+            novena_primer_item = (
+                f"• LOS CONTRATANTES pagarán a EL CONTRATISTA un anticipo de {advance_value_fmt} para "
+                f"iniciar la obra{pct_txt}.<br/>"
+            )
+        else:  # 'pago_anticipado' (comportamiento por defecto / contratos antiguos)
+            novena_primer_item = (
+                f"• LOS CONTRATANTES pagarán a EL CONTRATISTA un pago anticipado de {advance_value_fmt} para "
+                f"iniciar la obra{pct_txt}.<br/>"
+            )
+        garantia_anticipo_txt = (
+            "<b>GARANTÍA DE PAGO ANTICIPADO:</b> EL CONTRATISTA deberá constituir, a su costa y a favor de LOS "
+            "CONTRATANTES, una póliza que cubra el cien por ciento (100%) del valor entregado como pago "
+            "anticipado, con el fin de garantizar la debida aplicación de los fondos y asegurar su devolución "
+            "en caso de incumplimiento contractual o uso indebido de los recursos. Su vigencia se extenderá "
+            "desde la firma del contrato hasta la liquidación final del mismo, o hasta que el saldo del pago "
+            "anticipado haya sido totalmente amortizado a satisfacción de LOS CONTRATANTES.<br/><br/>"
+        )
+        _primer_anticipo_txt = "antes de recibir el primer anticipo"
+
     clausulas = [
         (
             "PRIMERA. OBJETO:",
@@ -409,7 +458,7 @@ def generar_pdf_construccion(datos):
             "OCTAVA. PLAZO DE ENTREGA:",
             f"El plazo de entrega será de {contract_time}, contados a partir del inicio de la obra, y se "
             f"ejecutará entre la fecha de inicio pactada ({start_date}) y la fecha de finalización pactada "
-            f"({end_date}). La obra iniciará cinco (5) días hábiles después del pago del anticipo. La fecha se "
+            f"({end_date}). La obra iniciará cinco (5) días hábiles {octava_inicio}. La fecha se "
             f"podrá prorrogar o anticipar de común acuerdo entre las partes, dejando constancia por "
             f"escrito.<br/><br/>"
             f"<b>PARÁGRAFO PRIMERO:</b> Los pagos por impuestos de construcción, el paz y salvo del impuesto "
@@ -418,9 +467,8 @@ def generar_pdf_construccion(datos):
         ),
         (
             "NOVENA. FORMA DE PAGO:",
-            f"Las partes acuerdan las siguientes formas de pago:<br/>"
-            f"• LOS CONTRATANTES pagarán a EL CONTRATISTA un pago anticipado de {advance_value_fmt} para "
-            f"iniciar la obra{pct_txt}.<br/>"
+            f"{novena_intro}<br/>"
+            f"{novena_primer_item}"
             f"{bloque_cuotas}<br/>"
             f"• Al finalizar la construcción, las partes liquidarán la obra de acuerdo con los metros "
             f"cuadrados ejecutados y se ajustará el valor total con un último pago, según sea "
@@ -449,13 +497,8 @@ def generar_pdf_construccion(datos):
             "efectiva por LOS CONTRATANTES en caso de incumplimiento de EL CONTRATISTA y deberá estar vigente "
             "por el plazo del contrato y tres (3) meses más. El afianzado será EL CONTRATISTA, y el asegurado "
             "y beneficiario serán LOS CONTRATANTES.<br/><br/>"
-            "<b>GARANTÍA DE PAGO ANTICIPADO:</b> EL CONTRATISTA deberá constituir, a su costa y a favor de LOS "
-            "CONTRATANTES, una póliza que cubra el cien por ciento (100%) del valor entregado como pago "
-            "anticipado, con el fin de garantizar la debida aplicación de los fondos y asegurar su devolución "
-            "en caso de incumplimiento contractual o uso indebido de los recursos. Su vigencia se extenderá "
-            "desde la firma del contrato hasta la liquidación final del mismo, o hasta que el saldo del pago "
-            "anticipado haya sido totalmente amortizado a satisfacción de LOS CONTRATANTES.<br/><br/>"
-            "<b>RESPONSABILIDAD CIVIL EXTRACONTRACTUAL:</b> Una póliza para amparar patrimonialmente a los "
+            + garantia_anticipo_txt
+            + "<b>RESPONSABILIDAD CIVIL EXTRACONTRACTUAL:</b> Una póliza para amparar patrimonialmente a los "
             "asegurados frente a la responsabilidad derivada de lesiones o muerte causadas a terceros y/o "
             "daños o destrucción a la propiedad de terceros, con ocasión de la ejecución, inejecución o "
             "indebida ejecución del contrato. El valor asegurado será equivalente al veinticinco por ciento "
@@ -481,7 +524,7 @@ def generar_pdf_construccion(datos):
             "deberá ampliar las pólizas establecidas en la presente cláusula, en los mismos términos y "
             "condiciones.<br/><br/>"
             "<b>PARÁGRAFO TERCERO:</b> EL CONTRATISTA deberá entregar copia de las pólizas y el comprobante de "
-            "las primas pagadas a la aseguradora antes de recibir el primer anticipo.<br/><br/>"
+            f"las primas pagadas a la aseguradora {_primer_anticipo_txt}.<br/><br/>"
             + polizas_dec_extra,
         ),
         (

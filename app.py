@@ -330,6 +330,17 @@ def _recalcular_anticipo(datos):
     datos["advance_value"] = str(int(round(int(val) * pct / 100.0)))
 
 
+def _aplicar_opcion_anticipo(datos):
+    """Construcción: si la 'Opción de Anticipo' es 'sin_anticipo', elimina todo dato de
+    anticipo (valor, porcentaje y póliza de anticipo) para que NO aparezca en el documento
+    ni en el Excel. En las demás opciones no altera nada. Seguro ante ausencia de la clave."""
+    opt = str(datos.get("advance_option", "") or "").strip().lower().replace(" ", "_")
+    if opt == "sin_anticipo":
+        datos["advance_value"] = ""
+        datos["advance_percentage"] = ""
+        datos["warranties_ant"] = ""
+
+
 def _fecha_iso(valor):
     """Devuelve una fecha en formato 'YYYY-MM-DD' apta para <input type="date">."""
     if isinstance(valor, (pd.Timestamp, datetime, date)):
@@ -1538,6 +1549,7 @@ def editar_contrato(contract_number):
         datos["acabados_caracteristicas_precios"] = _cap_lineas(datos["acabados_caracteristicas_precios"])
     # Anticipo calculado en servidor a partir del porcentaje (solo si viene 'advance_percentage').
     _recalcular_anticipo(datos)
+    _aplicar_opcion_anticipo(datos)  # 'sin_anticipo' limpia todo dato de anticipo
     # Conserva el estado actual del contrato (el formulario no lo incluye).
     estado_actual = df.at[idx, "contract_status"] if "contract_status" in df.columns else DEFAULT_CONTRACT_STATUS
     datos["contract_status"] = DEFAULT_CONTRACT_STATUS if pd.isna(estado_actual) else str(estado_actual)
@@ -1606,6 +1618,7 @@ def create_construccion():
         datos["acabados_caracteristicas_precios"] = _cap_lineas(datos["acabados_caracteristicas_precios"])
     # Anticipo calculado en servidor a partir del porcentaje (determinista, no depende del JS).
     _recalcular_anticipo(datos)
+    _aplicar_opcion_anticipo(datos)  # 'sin_anticipo' limpia todo dato de anticipo
     generar_pdf_construccion(datos)  # el PDF formatea internamente los montos numéricos a letras
 
     # Guardar en Excel la versión formateada (cifra + letras) de los montos

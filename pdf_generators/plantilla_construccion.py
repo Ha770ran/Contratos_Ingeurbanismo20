@@ -48,6 +48,8 @@ CONSTRUCCION_CAMPOS = [
     ("acabados_caracteristicas_precios", "Características y precios de los acabados",
      "Un ítem por renglón; hasta 20 renglones"),
     # --- Condiciones económicas ---
+    ("advance_option", "Opción de Anticipo (Anticipo / Pago Anticipado / Sin Anticipo)",
+     "Escriba una de las tres opciones"),
     ("value_per_m2", "Valor por Metro Cuadrado (solo números)", "Ej: 3700000"),
     ("value", "Valor Total Aproximado del Contrato (solo números)", "Ej: 1167757000"),
     ("advance_percentage", "Porcentaje de Anticipo (solo números, sin %)", "Ej: 30"),
@@ -88,9 +90,34 @@ def generar_plantilla_construccion(destino):
     return generar_plantilla(destino, _SUBTITULO, CONSTRUCCION_CAMPOS)
 
 
+def _normalizar_opcion_anticipo(texto):
+    """Mapea el texto libre del .docx a 'anticipo' / 'pago_anticipado' / 'sin_anticipo'.
+
+    Tolerante a tildes y mayúsculas; si no se reconoce, devuelve '' para que el formulario
+    use su valor por defecto.
+    """
+    import unicodedata
+    s = str(texto or "").strip().lower()
+    s = "".join(c for c in unicodedata.normalize("NFKD", s) if not unicodedata.combining(c))
+    if "sin" in s:
+        return "sin_anticipo"
+    if "pago" in s:
+        return "pago_anticipado"
+    if "anticip" in s:
+        return "anticipo"
+    return ""
+
+
 def extraer_datos_construccion(origen):
     """Lee un .docx diligenciado y devuelve {nombre_input: valor} para pre-llenar el formulario."""
-    return extraer_datos(
+    datos = extraer_datos(
         origen, CONSTRUCCION_CAMPOS, _DATE_FIELDS, _NUMERIC_FIELDS,
         multiline_fields=_MULTILINE_FIELDS, max_lineas=_MAX_LINEAS_ACABADOS,
     )
+    if "advance_option" in datos:
+        _opt = _normalizar_opcion_anticipo(datos["advance_option"])
+        if _opt:
+            datos["advance_option"] = _opt
+        else:
+            datos.pop("advance_option", None)  # texto no reconocido: no preseleccionar
+    return datos

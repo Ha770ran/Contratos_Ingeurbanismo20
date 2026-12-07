@@ -375,6 +375,15 @@
         <h2>Condiciones Económicas</h2>
       </div>
       <div class="row g-3">
+        <!-- Opción de Anticipo (se persiste: name=advance_option) -->
+        <div class="col-12">
+          <label for="advance_option" class="form-label">Opción de Anticipo:</label>
+          <select class="form-select" id="advance_option" name="advance_option">
+            <option value="anticipo" {% if datos.get('advance_option') == 'anticipo' %}selected{% endif %}>Anticipo</option>
+            <option value="pago_anticipado" {% if datos.get('advance_option', 'pago_anticipado') == 'pago_anticipado' %}selected{% endif %}>Pago Anticipado</option>
+            <option value="sin_anticipo" {% if datos.get('advance_option') == 'sin_anticipo' %}selected{% endif %}>Sin Anticipo</option>
+          </select>
+        </div>
         <div class="col-md-6">
           <label for="value_per_m2" class="form-label">Valor por Metro Cuadrado (solo números):</label>
           <input type="number" min="0" step="1" class="form-control" id="value_per_m2" name="value_per_m2" value="{{ datos.get('value_per_m2', '') }}" placeholder="Ej: 3700000" required>
@@ -429,6 +438,38 @@
       valEl.addEventListener("input", calc);
       pctEl.addEventListener("input", calc);
       calc();  // al cargar: calcula vista previa respetando lo precargado (edición / Word)
+    })();
+    </script>
+
+    <!-- Opción de Anticipo: muestra/oculta % de anticipo, valor del anticipo y Póliza de Anticipo -->
+    <script>
+    (function () {
+      var sel = document.getElementById("advance_option");
+      if (!sel) return;
+      function colDe(id) {
+        var el = document.getElementById(id);
+        return el ? (el.closest(".col-md-6") || el.closest(".col-12") || el.parentElement) : null;
+      }
+      function aplicar(limpiar) {
+        var sin = sel.value === "sin_anticipo";
+        var pctEl = document.getElementById("advance_percentage");
+        var advEl = document.getElementById("advance_value");
+        var antEl = document.getElementById("warranties_ant");
+        [["advance_percentage", pctEl], ["advance_value", advEl], ["warranties_ant", antEl]].forEach(function (par) {
+          var col = colDe(par[0]);
+          if (col) col.style.display = sin ? "none" : "";
+        });
+        if (pctEl) { if (sin) pctEl.removeAttribute("required"); else pctEl.setAttribute("required", "required"); }
+        if (sin && limpiar) {
+          [pctEl, advEl, antEl].forEach(function (e) {
+            if (e) { e.value = ""; e.dispatchEvent(new Event("input", { bubbles: true })); }
+          });
+        }
+      }
+      document.addEventListener("DOMContentLoaded", function () {
+        aplicar(false);  // estado inicial: respeta lo precargado (edición / Word), no limpia
+        sel.addEventListener("change", function () { aplicar(true); });
+      });
     })();
     </script>
 
