@@ -17,6 +17,7 @@ from reportlab.pdfgen import canvas
 from pdf_generators.pdf_theme import (
     MESES_ES,
     PageCursor,
+    usar_paleta_default,
     draw_document_header,
     draw_footer,
     draw_paragraph,
@@ -93,6 +94,7 @@ def generar_pdf_acta_inicio(datos):
     c = canvas.Canvas(filepath, pagesize=letter)
     page_width, page_height = letter
     cursor = PageCursor(page_width, page_height)
+    usar_paleta_default()  # el Acta de Inicio no lleva marca: siempre paleta por defecto
     styles = get_styles()
     doc_ref = f"Acta de Inicio · Contrato No. {datos.get('contract_number', 'S/N')}"
 

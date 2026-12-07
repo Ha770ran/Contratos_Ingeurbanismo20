@@ -7,6 +7,7 @@ Prestación de Servicios, Orden de Servicio y Otrosí) luzcan como una única
 familia de documentos corporativos, ejecutivos y consistentes.
 """
 
+import os
 import re
 from datetime import datetime
 
@@ -27,6 +28,83 @@ COLOR_GRID = colors.HexColor("#C3CDD6")
 COLOR_ROW_ALT = colors.HexColor("#F5F8FA")
 COLOR_ROW_BASE = colors.white
 COLOR_RULE = colors.HexColor("#9FB3C4")
+
+# --------------------------------------------------------------------------
+# Paletas por contratante (marca). Sobrias y ejecutivas. La paleta por defecto
+# reproduce EXACTAMENTE los valores de arriba (el documento no cambia si no hay
+# marca). 'activar_paleta_por_contratante' reasigna las 8 globales de color.
+# --------------------------------------------------------------------------
+_CLAVES_PALETA = (
+    "COLOR_PRIMARY", "COLOR_PRIMARY_LIGHT", "COLOR_TEXT", "COLOR_MUTED",
+    "COLOR_GRID", "COLOR_ROW_ALT", "COLOR_ROW_BASE", "COLOR_RULE",
+)
+
+PALETAS = {
+    # Azul marino actual (sin cambios).
+    "default": {
+        "COLOR_PRIMARY": "#0B3D63", "COLOR_PRIMARY_LIGHT": "#E8F0F7", "COLOR_TEXT": "#1C1C1C",
+        "COLOR_MUTED": "#5A6B7A", "COLOR_GRID": "#C3CDD6", "COLOR_ROW_ALT": "#F5F8FA",
+        "COLOR_ROW_BASE": "#FFFFFF", "COLOR_RULE": "#9FB3C4",
+    },
+    # Grafito / carbón (coherente con Ingeurbanismo.png); monocromo, serio.
+    "ingeurbanismo": {
+        "COLOR_PRIMARY": "#2D2C2A", "COLOR_PRIMARY_LIGHT": "#ECEBEA", "COLOR_TEXT": "#1C1C1C",
+        "COLOR_MUTED": "#6B6764", "COLOR_GRID": "#C9C6C3", "COLOR_ROW_ALT": "#F6F5F4",
+        "COLOR_ROW_BASE": "#FFFFFF", "COLOR_RULE": "#9A9693",
+    },
+    # Carmín/escarlata atenuado + crema (coherente con Rombo.jpg); sin saturación excesiva.
+    "rombo": {
+        "COLOR_PRIMARY": "#8E1A28", "COLOR_PRIMARY_LIGHT": "#F4ECEA", "COLOR_TEXT": "#1C1C1C",
+        "COLOR_MUTED": "#7A5B5E", "COLOR_GRID": "#D8C7C5", "COLOR_ROW_ALT": "#FBF5F4",
+        "COLOR_ROW_BASE": "#FFFFFF", "COLOR_RULE": "#B5938F",
+    },
+}
+
+LOGOS = {
+    "ingeurbanismo": os.path.join(os.getcwd(), "caja", "Ingeurbanismo.png"),
+    "rombo": os.path.join(os.getcwd(), "caja", "Rombo.jpg"),
+}
+
+
+def _marca_de_contratante(employer_name):
+    """Detecta la marca a partir del nombre del contratante (coincidencia flexible:
+    ignora puntos, espacios y mayúsculas). Devuelve 'ingeurbanismo', 'rombo' o 'default'."""
+    s = "".join(ch for ch in str(employer_name or "").lower() if ch.isalnum())
+    if "ingeurbanismo" in s:
+        return "ingeurbanismo"
+    if "rombo" in s:  # ROMBO ESCARLATA SAS
+        return "rombo"
+    return "default"
+
+
+def _aplicar_paleta(nombre):
+    """Reasigna las 8 variables globales de color a la paleta indicada."""
+    pal = PALETAS.get(nombre, PALETAS["default"])
+    g = globals()
+    for clave in _CLAVES_PALETA:
+        valor = pal.get(clave)
+        if valor:
+            g[clave] = colors.HexColor(valor)
+
+
+def usar_paleta_default():
+    """Fuerza la paleta azul por defecto (para documentos que NO llevan marca)."""
+    _aplicar_paleta("default")
+
+
+def activar_paleta_por_contratante(employer_name):
+    """Activa la paleta de marca según el contratante y devuelve la ruta del logo (o None).
+
+    INGEURBANISMO -> grafito + caja/Ingeurbanismo.png; ROMBO ESCARLATA -> carmín +
+    caja/Rombo.jpg; cualquier otro -> paleta por defecto y sin logo. Nunca lanza excepción.
+    """
+    marca = _marca_de_contratante(employer_name)
+    _aplicar_paleta(marca)
+    ruta = LOGOS.get(marca)
+    if ruta and os.path.exists(ruta):
+        return ruta
+    return None
+
 
 MARGIN = 1 * inch
 FOOTER_TEXT = "© HEBITECH. Todos los derechos reservados."
@@ -107,14 +185,33 @@ class PageCursor:
         self.y = page_height - MARGIN
 
 
-def draw_document_header(c, cursor, titulo, referencia=None):
-    """Dibuja el título principal del documento y una barra de acento superior."""
+def draw_document_header(c, cursor, titulo, referencia=None, logo_path=None):
+    """Dibuja el título principal del documento y una barra de acento superior.
+
+    Si 'logo_path' apunta a una imagen válida, dibuja un logo pequeño en la esquina
+    superior derecha, dentro del margen y por encima de la banda del título (sin
+    solaparse). Si la imagen falta o falla su carga, se omite sin interrumpir (nunca 500).
+    """
     styles = get_styles()
     top = cursor.page_height - 0.85 * inch
 
     c.setFillColor(COLOR_PRIMARY)
     c.rect(MARGIN, top + 8, cursor.page_width - 2 * MARGIN, 3, stroke=0, fill=1)
     c.setFillColor(colors.black)
+
+    if logo_path:
+        try:
+            from reportlab.lib.utils import ImageReader
+            _img = ImageReader(logo_path)
+            _iw, _ih = _img.getSize()
+            _max_w, _max_h = 0.95 * inch, 0.42 * inch
+            _ratio = min(_max_w / _iw, _max_h / _ih)
+            _lw, _lh = _iw * _ratio, _ih * _ratio
+            _lx = cursor.page_width - MARGIN - _lw
+            _ly = cursor.page_height - 0.22 * inch - _lh  # banda superior derecha, sobre el título
+            c.drawImage(_img, _lx, _ly, width=_lw, height=_lh, mask="auto", preserveAspectRatio=True)
+        except Exception:
+            pass  # logo opcional: ante cualquier fallo se omite sin romper el documento
 
     p_title = Paragraph(titulo.upper(), styles["doc_title"])
     w, h = p_title.wrapOn(c, cursor.page_width - 2 * MARGIN, 60)

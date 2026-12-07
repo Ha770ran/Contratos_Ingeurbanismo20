@@ -18,6 +18,7 @@ from reportlab.pdfgen import canvas
 
 from pdf_generators.pdf_theme import (
     PageCursor,
+    usar_paleta_default,
     draw_document_header,
     draw_footer,
     draw_paragraph,
@@ -72,6 +73,7 @@ def generar_pdf_construccion(datos):
     c = canvas.Canvas(filepath, pagesize=letter)
     page_width, page_height = letter
     cursor = PageCursor(page_width, page_height)
+    usar_paleta_default()  # Construcción no lleva marca: siempre paleta por defecto
     styles = get_styles()
     doc_ref = f"Contrato de Construcción No. {datos.get('contract_number', 'S/N')}"
 

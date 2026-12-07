@@ -9,6 +9,7 @@ from reportlab.pdfgen import canvas
 
 from pdf_generators.pdf_theme import (
     PageCursor,
+    activar_paleta_por_contratante,
     draw_document_header,
     draw_footer,
     draw_paragraph,
@@ -38,6 +39,8 @@ def generar_pdf_suministro(datos):
     c = canvas.Canvas(filepath, pagesize=letter)
     page_width, page_height = letter
     cursor = PageCursor(page_width, page_height)
+    # Paleta y logo según el contratante (grafito INGEURBANISMO / carmín ROMBO / azul por defecto).
+    logo_marca = activar_paleta_por_contratante(datos.get("employer_name", ""))
     styles = get_styles()
     doc_ref = f"Contrato de Suministro e Instalación No. {datos.get('contract_number', 'S/N')}"
 
@@ -49,7 +52,7 @@ def generar_pdf_suministro(datos):
     es_natural = str(datos.get("contractor_person_type", "")).strip().lower() == "natural"
 
     # --- PÁGINA 1: TÍTULO Y TABLA DE VARIABLES ---
-    draw_document_header(c, cursor, "Contrato de Suministro e Instalación", doc_ref)
+    draw_document_header(c, cursor, "Contrato de Suministro e Instalación", doc_ref, logo_path=logo_marca)
 
     data_for_table = [
         ("Número de Contrato:", datos.get("contract_number", "")),

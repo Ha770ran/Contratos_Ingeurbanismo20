@@ -60,7 +60,9 @@ def _capturar_eventos(generar_pdf_func, datos):
     modulo = sys.modules[generar_pdf_func.__module__]
     eventos = []
 
-    def rec_header(c, cursor, titulo, referencia=None):
+    def rec_header(c, cursor, titulo, referencia=None, logo_path=None):
+        # 'logo_path' se acepta e ignora: el .docx dibuja su propio encabezado corporativo
+        # (docx_theme). Mantener la firma compatible con draw_document_header del PDF.
         eventos.append(("header", titulo, referencia))
 
     def rec_table(c, cursor, table, doc_ref=None, min_y=None):

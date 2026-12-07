@@ -18,13 +18,10 @@ from reportlab.lib.units import inch
 from reportlab.pdfgen import canvas
 from reportlab.platypus import Paragraph, Table, TableStyle
 
+from pdf_generators import pdf_theme as _pt  # acceso dinámico a colores (respeta la paleta activa)
 from pdf_generators.pdf_theme import (
-    COLOR_GRID,
-    COLOR_PRIMARY,
-    COLOR_PRIMARY_LIGHT,
-    COLOR_ROW_ALT,
-    COLOR_ROW_BASE,
     PageCursor,
+    activar_paleta_por_contratante,
     draw_clause,
     draw_document_header,
     draw_footer,
@@ -92,17 +89,17 @@ def _tabla_notificaciones(datos):
     ]
     table = Table(rows, colWidths=[3.5 * inch, 3.5 * inch])
     style_cmds = [
-        ("BOX", (0, 0), (-1, -1), 0.75, COLOR_PRIMARY),
-        ("INNERGRID", (0, 0), (-1, -1), 0.4, COLOR_GRID),
+        ("BOX", (0, 0), (-1, -1), 0.75, _pt.COLOR_PRIMARY),
+        ("INNERGRID", (0, 0), (-1, -1), 0.4, _pt.COLOR_GRID),
         ("VALIGN", (0, 0), (-1, -1), "TOP"),
         ("LEFTPADDING", (0, 0), (-1, -1), 6),
         ("RIGHTPADDING", (0, 0), (-1, -1), 6),
         ("TOPPADDING", (0, 0), (-1, -1), 3),
         ("BOTTOMPADDING", (0, 0), (-1, -1), 3),
-        ("BACKGROUND", (0, 0), (-1, 0), COLOR_PRIMARY_LIGHT),
+        ("BACKGROUND", (0, 0), (-1, 0), _pt.COLOR_PRIMARY_LIGHT),
     ]
     for i in range(1, len(rows)):
-        bg = COLOR_ROW_ALT if i % 2 == 0 else COLOR_ROW_BASE
+        bg = _pt.COLOR_ROW_ALT if i % 2 == 0 else _pt.COLOR_ROW_BASE
         style_cmds.append(("BACKGROUND", (0, i), (-1, i), bg))
     table.setStyle(TableStyle(style_cmds))
     return table
@@ -125,6 +122,8 @@ def generar_pdf_transporte(datos):
     c = canvas.Canvas(filepath, pagesize=letter)
     page_width, page_height = letter
     cursor = PageCursor(page_width, page_height)
+    # Paleta y logo según el contratante (grafito INGEURBANISMO / carmín ROMBO / azul por defecto).
+    logo_marca = activar_paleta_por_contratante(datos.get("employer_name", ""))
     styles = get_styles()
 
     numero = _valor(datos, "contract_number", "S/N")
@@ -139,7 +138,7 @@ def generar_pdf_transporte(datos):
     es_natural = str(datos.get("contractor_person_type", "")).strip().lower() == "natural"
 
     # --- PÁGINA 1: TÍTULO Y TABLA DE VARIABLES ---
-    draw_document_header(c, cursor, "Contrato de Transporte de Material", doc_ref)
+    draw_document_header(c, cursor, "Contrato de Transporte de Material", doc_ref, logo_path=logo_marca)
 
     billing_unit_iva = _valor(datos, "billing_unit_iva", "por hora labor, con IVA")
     data_for_table = [

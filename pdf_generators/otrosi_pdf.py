@@ -10,6 +10,7 @@ from reportlab.pdfgen import canvas
 
 from pdf_generators.pdf_theme import (
     PageCursor,
+    usar_paleta_default,
     draw_document_header,
     draw_footer,
     draw_paragraph,
@@ -43,6 +44,7 @@ def generar_pdf_otrosi(datos):
     c = canvas.Canvas(filepath, pagesize=letter)
     page_width, page_height = letter
     cursor = PageCursor(page_width, page_height)
+    usar_paleta_default()  # el Otrosí no lleva marca: siempre paleta por defecto
     styles = get_styles()
     # Título/referencia con el número de Otrosí cuando está disponible.
     etiqueta_otrosi = f"Otrosí No. {otrosi_num}" if otrosi_num else "Otrosí"
