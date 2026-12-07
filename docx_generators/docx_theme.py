@@ -67,17 +67,27 @@ def _lineas_markup(texto):
 
 
 def construir_docx(eventos, destino, Pt, RGBColor, Inches, WD_ALIGN_PARAGRAPH,
-                   WD_TABLE_ALIGNMENT, qn, OxmlElement, Document):
+                   WD_TABLE_ALIGNMENT, qn, OxmlElement, Document,
+                   incluir_encabezado_corporativo=True):
     """Construye el .docx a partir de los eventos y lo guarda en 'destino'.
 
     Los símbolos de python-docx se pasan como argumentos para centralizar aquí
     el import perezoso (y que el llamador controle el ImportError).
+
+    Si 'incluir_encabezado_corporativo' es False, se omite el bloque inicial (logo
+    + "INGEURBANISMO S.A.S."), de modo que el documento arranca directo con el
+    título, como el PDF (mayor fidelidad para los contratos que no llevan marca).
     """
     AZUL = RGBColor(0x0B, 0x3D, 0x63)
     GRIS = RGBColor(0x5A, 0x6B, 0x7A)
     BLANCO = RGBColor(0xFF, 0xFF, 0xFF)
 
     doc = Document()
+
+    # Márgenes de 1" en todos los lados, iguales al MARGIN del PDF (pdf_theme).
+    _sec = doc.sections[0]
+    _sec.top_margin = _sec.bottom_margin = Inches(1)
+    _sec.left_margin = _sec.right_margin = Inches(1)
 
     def _sombrear(cell, hex_color):
         tcPr = cell._tc.get_or_add_tcPr()
@@ -95,8 +105,8 @@ def construir_docx(eventos, destino, Pt, RGBColor, Inches, WD_ALIGN_PARAGRAPH,
             if color is not None:
                 run.font.color.rgb = color
 
-    def _cuerpo(texto, size=10, align=None):
-        """Agrega un cuerpo de texto con mini-markup y saltos de línea."""
+    def _cuerpo(texto, size=9.5, align=WD_ALIGN_PARAGRAPH.JUSTIFY):
+        """Agrega un cuerpo de texto con mini-markup y saltos de línea (9.5pt, justificado)."""
         for linea in _lineas_markup(texto):
             p = doc.add_paragraph()
             if align is not None:
@@ -105,20 +115,21 @@ def construir_docx(eventos, destino, Pt, RGBColor, Inches, WD_ALIGN_PARAGRAPH,
             if linea:
                 _runs_en_parrafo(p, linea, size=size)
 
-    # --- ENCABEZADO CORPORATIVO (logo + marca), una sola vez ---
-    if os.path.exists(LOGO_PATH):
-        p_logo = doc.add_paragraph()
-        p_logo.alignment = WD_ALIGN_PARAGRAPH.CENTER
-        try:
-            p_logo.add_run().add_picture(LOGO_PATH, width=Inches(1.6))
-        except Exception:
-            pass
-    marca = doc.add_paragraph()
-    marca.alignment = WD_ALIGN_PARAGRAPH.CENTER
-    rm = marca.add_run("INGEURBANISMO S.A.S.")
-    rm.bold = True
-    rm.font.size = Pt(13)
-    rm.font.color.rgb = AZUL
+    # --- ENCABEZADO CORPORATIVO (logo + marca), una sola vez (opcional) ---
+    if incluir_encabezado_corporativo:
+        if os.path.exists(LOGO_PATH):
+            p_logo = doc.add_paragraph()
+            p_logo.alignment = WD_ALIGN_PARAGRAPH.CENTER
+            try:
+                p_logo.add_run().add_picture(LOGO_PATH, width=Inches(1.6))
+            except Exception:
+                pass
+        marca = doc.add_paragraph()
+        marca.alignment = WD_ALIGN_PARAGRAPH.CENTER
+        rm = marca.add_run("INGEURBANISMO S.A.S.")
+        rm.bold = True
+        rm.font.size = Pt(13)
+        rm.font.color.rgb = AZUL
 
     for evento in eventos:
         tipo = evento[0]
@@ -135,7 +146,7 @@ def construir_docx(eventos, destino, Pt, RGBColor, Inches, WD_ALIGN_PARAGRAPH,
                 r = doc.add_paragraph()
                 r.alignment = WD_ALIGN_PARAGRAPH.CENTER
                 rr = r.add_run(referencia)
-                rr.font.size = Pt(10)
+                rr.font.size = Pt(9.5)
                 rr.font.color.rgb = GRIS
             doc.add_paragraph()
 
@@ -180,10 +191,10 @@ def construir_docx(eventos, destino, Pt, RGBColor, Inches, WD_ALIGN_PARAGRAPH,
                         for txt, _b in segs:
                             run = p0.add_run(txt)
                             run.bold = True
-                            run.font.size = Pt(9.5)
+                            run.font.size = Pt(8.5)
                             run.font.color.rgb = AZUL
                     else:
-                        _runs_en_parrafo(p0, segs, size=9.5)
+                        _runs_en_parrafo(p0, segs, size=8.5)
             if es_etiqueta_valor:
                 for row in tabla.rows:
                     row.cells[0].width = Inches(2.7)
@@ -195,26 +206,27 @@ def construir_docx(eventos, destino, Pt, RGBColor, Inches, WD_ALIGN_PARAGRAPH,
             if (style_name or "").lower().startswith("intro"):
                 for linea in _lineas_markup(texto):
                     p = doc.add_paragraph()
+                    p.alignment = WD_ALIGN_PARAGRAPH.JUSTIFY
                     p.paragraph_format.space_after = Pt(4)
                     for txt, bold in linea:
                         run = p.add_run(txt)
                         run.bold = bold
                         run.italic = True
-                        run.font.size = Pt(10)
+                        run.font.size = Pt(9.5)
                         run.font.color.rgb = GRIS
             else:
-                _cuerpo(texto, size=10)
+                _cuerpo(texto)
 
         elif tipo == "clause":
             titulo, texto = evento[1], evento[2]
             pt = doc.add_paragraph()
             pt.paragraph_format.space_before = Pt(6)
-            pt.paragraph_format.space_after = Pt(2)
+            pt.paragraph_format.space_after = Pt(4)
             rtc = pt.add_run(titulo)
             rtc.bold = True
             rtc.font.size = Pt(10.5)
             rtc.font.color.rgb = AZUL
-            _cuerpo(texto, size=10)
+            _cuerpo(texto)
 
         elif tipo == "signatures":
             entries = evento[1]
@@ -231,14 +243,15 @@ def construir_docx(eventos, destino, Pt, RGBColor, Inches, WD_ALIGN_PARAGRAPH,
                 rol.alignment = WD_ALIGN_PARAGRAPH.CENTER
                 rr = rol.add_run(entry.get("role", ""))
                 rr.bold = True
-                rr.font.size = Pt(10)
+                rr.font.size = Pt(9.5)
+                rr.font.color.rgb = AZUL
                 for linea in entry.get("lines", []):
                     if not linea:
                         continue
                     pl = celda.add_paragraph()
                     pl.alignment = WD_ALIGN_PARAGRAPH.CENTER
                     rl = pl.add_run(str(linea))
-                    rl.font.size = Pt(10)
+                    rl.font.size = Pt(8.5)
 
     # --- PIE CORPORATIVO ---
     doc.add_paragraph()
@@ -246,7 +259,7 @@ def construir_docx(eventos, destino, Pt, RGBColor, Inches, WD_ALIGN_PARAGRAPH,
     pie.alignment = WD_ALIGN_PARAGRAPH.CENTER
     rp = pie.add_run("© HEBITECH. Todos los derechos reservados.")
     rp.italic = True
-    rp.font.size = Pt(8)
+    rp.font.size = Pt(7.5)
     rp.font.color.rgb = GRIS
 
     doc.save(destino)

@@ -1450,8 +1450,17 @@ def contrato_word(contract_number):
     if not nombre_docx:
         return "No se pudo determinar el nombre del documento Word.", 400
 
+    # Estos 5 contratos se emiten en Word SIN el encabezado corporativo (logo + marca),
+    # para mayor fidelidad con el PDF. Construcción y los demás lo conservan.
+    _tipos_sin_encabezado_word = {
+        "Obra Civil", "Suministro e Instalación", "Prestación de Servicios",
+        "Orden de Servicio", "Transporte de Material",
+    }
     try:
-        filepath = generar_docx_desde_pdf(generador, datos, nombre_docx)
+        filepath = generar_docx_desde_pdf(
+            generador, datos, nombre_docx,
+            incluir_encabezado_corporativo=(tipo not in _tipos_sin_encabezado_word),
+        )
     except ImportError:
         return ("No se pudo generar el Word: falta la librería 'python-docx' "
                 "(pip install -r requirements.txt)."), 503

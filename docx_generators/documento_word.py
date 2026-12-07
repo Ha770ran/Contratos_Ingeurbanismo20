@@ -122,7 +122,8 @@ def _capturar_eventos(generar_pdf_func, datos):
     return eventos
 
 
-def generar_docx_desde_pdf(generar_pdf_func, datos, nombre_archivo):
+def generar_docx_desde_pdf(generar_pdf_func, datos, nombre_archivo,
+                           incluir_encabezado_corporativo=True):
     """Genera un .docx reproduciendo el contenido del generador PDF indicado.
 
     Args:
@@ -150,5 +151,6 @@ def generar_docx_desde_pdf(generar_pdf_func, datos, nombre_archivo):
     construir_docx(
         eventos, filepath, Pt, RGBColor, Inches, WD_ALIGN_PARAGRAPH,
         WD_TABLE_ALIGNMENT, qn, OxmlElement, Document,
+        incluir_encabezado_corporativo=incluir_encabezado_corporativo,
     )
     return filepath
