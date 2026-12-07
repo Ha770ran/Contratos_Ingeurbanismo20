@@ -106,6 +106,17 @@ def activar_paleta_por_contratante(employer_name):
     return None
 
 
+def activar_paleta_marca(nombre):
+    """Activa una paleta por nombre ('ingeurbanismo', 'rombo', 'default') y devuelve la ruta
+    de su logo (o None si no tiene o no existe). Útil para documentos con marca fija,
+    independiente del contratante (p. ej. el Contrato de Construcción). Nunca lanza excepción."""
+    _aplicar_paleta(nombre)
+    ruta = LOGOS.get(nombre)
+    if ruta and os.path.exists(ruta):
+        return ruta
+    return None
+
+
 MARGIN = 1 * inch
 FOOTER_TEXT = "© HEBITECH. Todos los derechos reservados."
 

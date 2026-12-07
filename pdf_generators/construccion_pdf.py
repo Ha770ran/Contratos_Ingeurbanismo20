@@ -18,7 +18,7 @@ from reportlab.pdfgen import canvas
 
 from pdf_generators.pdf_theme import (
     PageCursor,
-    usar_paleta_default,
+    activar_paleta_marca,
     draw_document_header,
     draw_footer,
     draw_paragraph,
@@ -73,7 +73,9 @@ def generar_pdf_construccion(datos):
     c = canvas.Canvas(filepath, pagesize=letter)
     page_width, page_height = letter
     cursor = PageCursor(page_width, page_height)
-    usar_paleta_default()  # Construcción no lleva marca: siempre paleta por defecto
+    # El Contrato de Construcción lleva SIEMPRE la marca INGEURBANISMO (constructora emisora):
+    # paleta grafito + logo arriba a la derecha, independiente del contratante.
+    logo_marca = activar_paleta_marca("ingeurbanismo")
     styles = get_styles()
     doc_ref = f"Contrato de Construcción No. {datos.get('contract_number', 'S/N')}"
 
@@ -121,7 +123,7 @@ def generar_pdf_construccion(datos):
     es_natural_contratante = str(datos.get("employer_person_type", "")).strip().lower() == "natural"
 
     # --- PÁGINA 1: TÍTULO Y TABLA DE VARIABLES ---
-    draw_document_header(c, cursor, "Contrato de Construcción", doc_ref)
+    draw_document_header(c, cursor, "Contrato de Construcción", doc_ref, logo_path=logo_marca)
 
     data_for_table = [
         ("Número de Contrato:", datos.get("contract_number", "")),

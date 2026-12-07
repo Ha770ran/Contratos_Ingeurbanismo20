@@ -1450,11 +1450,12 @@ def contrato_word(contract_number):
     if not nombre_docx:
         return "No se pudo determinar el nombre del documento Word.", 400
 
-    # Estos 5 contratos se emiten en Word SIN el encabezado corporativo (logo + marca),
-    # para mayor fidelidad con el PDF. Construcción y los demás lo conservan.
+    # Estos contratos se emiten en Word SIN el encabezado corporativo (logo + marca),
+    # para mayor fidelidad con el PDF (arrancan directo con el título). Las actas por
+    # replay conservan su encabezado.
     _tipos_sin_encabezado_word = {
         "Obra Civil", "Suministro e Instalación", "Prestación de Servicios",
-        "Orden de Servicio", "Transporte de Material",
+        "Orden de Servicio", "Transporte de Material", "Construcción",
     }
     try:
         filepath = generar_docx_desde_pdf(
