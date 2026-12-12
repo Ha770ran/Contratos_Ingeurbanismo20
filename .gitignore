@@ -6,6 +6,9 @@ venv/
 credentials.json
 *-service-account.json
 
+# Usuarios/contraseñas locales de la app (NUNCA subir)
+auth_users.json
+
 # Python cache
 __pycache__/
 *.pyc

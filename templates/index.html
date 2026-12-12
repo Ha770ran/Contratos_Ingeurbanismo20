@@ -21,6 +21,8 @@
   <nav class="topbar-links">
     <a href="/"><i class="bi bi-grid-1x2"></i> Dashboard</a>
     <a href="/tabla_contratos"><i class="bi bi-table"></i> Lista de Contratos</a>
+    <span class="text-white-50 ms-2"><i class="bi bi-person-circle"></i> {{ session.get('usuario') }} ({{ session.get('rol') }})</span>
+    <a href="{{ url_for('logout') }}"><i class="bi bi-box-arrow-right"></i> Salir</a>
   </nav>
 </header>
 
@@ -34,6 +36,7 @@
     <span class="status-pill"><span class="status-dot"></span> Sistema operativo · Todos los servicios activos</span>
   </section>
 
+  {% if session.get('rol') == 'editor' %}
   <!-- CUADRÍCULA DE TARJETAS EJECUTIVAS -->
   <p class="section-eyebrow">Documentos disponibles</p>
   <div class="dash-grid">
@@ -133,6 +136,7 @@
     </a>
 
   </div>
+  {% endif %}
 </main>
 
 <!-- Logo fijo inferior derecho -->

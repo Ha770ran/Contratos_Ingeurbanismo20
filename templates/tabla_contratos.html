@@ -71,12 +71,15 @@
 </head>
 <body>
 
+{% set es_editor = session.get('rol') == 'editor' %}
 <!-- BARRA SUPERIOR EJECUTIVA -->
 <header class="exec-topbar">
   <a class="brand" href="/"><i class="bi bi-buildings-fill"></i> INGEURBANISMO</a>
   <nav class="topbar-links">
-    <a href="/"><i class="bi bi-grid-1x2"></i> Dashboard</a>
+    {% if es_editor %}<a href="/"><i class="bi bi-grid-1x2"></i> Dashboard</a>{% endif %}
     <a href="/tabla_contratos"><i class="bi bi-table"></i> Lista de Contratos</a>
+    <span class="text-white-50 ms-2"><i class="bi bi-person-circle"></i> {{ session.get('usuario') }} ({{ session.get('rol') }})</span>
+    <a href="{{ url_for('logout') }}"><i class="bi bi-box-arrow-right"></i> Salir</a>
   </nav>
 </header>
 
@@ -95,11 +98,13 @@
             {% endif %}
             <div class="d-flex justify-content-between align-items-center mb-3 gap-2 flex-wrap">
                 <div class="d-flex gap-2 flex-wrap">
+                    {% if es_editor %}
                     <a href="/" class="btn-ghost"><i class="bi bi-arrow-left"></i> Volver al Inicio</a>
                     <a href="{{ url_for('sync_sheets') }}" class="btn btn-success"
                        title="Fuerza el envío de todos los contratos a Google Sheets">
                         <i class="bi bi-cloud-arrow-up"></i> Sincronizar con Google Sheets
                     </a>
+                    {% endif %}
                 </div>
                 <div class="position-relative" style="min-width:220px;flex:1;max-width:420px;">
                     <input type="text" id="searchInput" class="form-control" placeholder="Buscar en la tabla...">
@@ -127,9 +132,11 @@
                                         <th>{{ labels.get(header, header.replace('_', ' ').title()) }}</th>
                                     {% endif %}
                                 {% endfor %}
+                                {% if es_editor %}
                                 <th class="text-center">Otrosíes</th>
                                 <th class="text-center">Contrato (PDF / Word)</th>
                                 <th class="text-center">Modificación</th>
+                                {% endif %}
                             </tr>
                         </thead>
                         <tbody id="tableBody">
@@ -143,6 +150,7 @@
                                         {% elif key == 'contract_status' %}
                                             {% set current = value if value in estados else estado_default %}
                                             <td class="status-cell">
+                                                {% if es_editor %}
                                                 <select class="form-select form-select-sm status-select"
                                                         data-contract="{{ row['contract_number'] }}"
                                                         onchange="updateStatus(this)">
@@ -150,9 +158,13 @@
                                                         <option value="{{ estado }}" {% if estado == current %}selected{% endif %}>{{ estado }}</option>
                                                     {% endfor %}
                                                 </select>
+                                                {% else %}
+                                                    {{ current }}
+                                                {% endif %}
                                             </td>
                                         {% elif key == 'acta_inicio_date' %}
                                             <td class="text-center">
+                                              {% if es_editor %}
                                                 {% if value %}{{ value }}<br>{% endif %}
                                                 {% if info.acta_exists %}
                                                     <a href="{{ url_for('ver_pdf', filename=info.acta_filename) }}"
@@ -171,9 +183,13 @@
                                                         <i class="bi bi-file-earmark-word"></i> Word
                                                     </a>
                                                 {% endif %}
+                                              {% else %}
+                                                {{ value if value else '—' }}
+                                              {% endif %}
                                             </td>
                                         {% elif key == 'suspension_inicio' %}
                                             <td class="text-center">
+                                              {% if es_editor %}
                                                 {% if value %}{{ value }}<br>{% endif %}
                                                 {% if info.susp_exists %}
                                                     <a href="{{ url_for('ver_pdf', filename=info.susp_filename) }}"
@@ -192,9 +208,13 @@
                                                         <i class="bi bi-file-earmark-word"></i> Word
                                                     </a>
                                                 {% endif %}
+                                              {% else %}
+                                                {{ value if value else '—' }}
+                                              {% endif %}
                                             </td>
                                         {% elif key == 'acta_liquidacion' %}
                                             <td class="text-center">
+                                              {% if es_editor %}
                                                 {% if value %}{{ value }}<br>{% endif %}
                                                 {% if info.liq_exists %}
                                                     <a href="{{ url_for('ver_pdf', filename=info.liq_filename) }}"
@@ -219,11 +239,15 @@
                                                         <i class="bi bi-file-earmark-word"></i> Word
                                                     </a>
                                                 {% endif %}
+                                              {% else %}
+                                                {{ value if value else '—' }}
+                                              {% endif %}
                                             </td>
                                         {% else %}
                                             <td>{{ value }}</td>
                                         {% endif %}
                                     {% endfor %}
+                                    {% if es_editor %}
                                     <td class="text-center action-cell">
                                         {% if info.otrosi_count and info.otrosi_count > 0 %}
                                             <span class="badge bg-primary" title="Número de Otrosíes de este contrato">{{ info.otrosi_count }}</span>
@@ -291,6 +315,7 @@
                                             </span>
                                         {% endif %}
                                     </td>
+                                    {% endif %}
                                 </tr>
                             {% endfor %}
                         </tbody>

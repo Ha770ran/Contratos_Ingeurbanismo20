@@ -1,12 +1,14 @@
 #app.py
 # Este es el archivo principal de la aplicación Flask para generar contratos comerciales.
 
-from flask import Flask, render_template, request, redirect, jsonify, send_from_directory, url_for, send_file
+from flask import Flask, render_template, request, redirect, jsonify, send_from_directory, url_for, send_file, session, abort
 import pandas as pd
 import os
 import io
 import re
-from datetime import datetime, date
+from datetime import datetime, date, timedelta
+import json
+from werkzeug.security import generate_password_hash, check_password_hash
 
 # funcion de cada archivo pdf:
 
@@ -62,6 +64,154 @@ from docx_generators.documento_word import (
 )
 
 app = Flask(__name__)
+
+# =====================================================================
+#  AUTENTICACIÓN Y ROLES (inicio de sesión + control de acceso)
+# =====================================================================
+# Dos roles:
+#   - 'editor': acceso total (crear, editar, actas, otrosíes, PDF/Word, estados).
+#   - 'lector': SOLO puede consultar la tabla (/tabla_contratos). No descarga ni
+#     abre PDFs/Word, no crea, no edita, no cambia estados.
+#
+# El guardián '_control_de_acceso' es FAIL-CLOSED: por defecto todo exige 'editor';
+# solo se permiten explícitamente los endpoints públicos y los de lector.
+
+# Clave de sesión: de variable de entorno (recomendado) con respaldo local.
+app.secret_key = os.environ.get("SECRET_KEY") or "cambia-esta-clave-secreta-en-produccion-0b3d63"
+app.permanent_session_lifetime = timedelta(hours=12)
+
+# Archivo local de usuarios (excluido de git). Recomendado para producción.
+AUTH_USERS_FILE = os.environ.get("AUTH_USERS_FILE", os.path.join(os.getcwd(), "auth_users.json"))
+
+
+def _cargar_usuarios():
+    """Devuelve {usuario_en_minuscula: {'password_hash': str, 'rol': 'editor'|'lector'}}.
+
+    Prioridad de configuración:
+      1) Archivo 'auth_users.json' (recomendado; excluido de git).
+      2) Variables de entorno (EDITOR_*, ASSISTANT_*, VIEWER_*).
+      3) Credenciales de desarrollo por defecto (SOLO pruebas locales; cámbialas).
+    Nunca almacena ni compara contraseñas en texto plano: siempre usa hashes.
+    """
+    # 1) Archivo local.
+    if os.path.exists(AUTH_USERS_FILE):
+        try:
+            with open(AUTH_USERS_FILE, "r", encoding="utf-8") as fh:
+                data = json.load(fh)
+            usuarios = {}
+            for usuario, cfg in data.items():
+                ph = cfg.get("password_hash")
+                if not ph and cfg.get("password"):  # permite texto plano -> se hashea al cargar
+                    ph = generate_password_hash(cfg["password"])
+                rol = cfg.get("rol", "lector")
+                if ph and rol in ("editor", "lector"):
+                    usuarios[str(usuario).strip().lower()] = {"password_hash": ph, "rol": rol}
+            if usuarios:
+                return usuarios
+        except Exception as e:
+            print(f"[Auth] No se pudo leer {AUTH_USERS_FILE} ({type(e).__name__}): {e}")
+
+    # 2) Variables de entorno.
+    usuarios = {}
+    for prefijo, rol in (("EDITOR", "editor"), ("ASSISTANT", "editor"), ("VIEWER", "lector")):
+        usuario = os.environ.get(f"{prefijo}_USER", "").strip()
+        ph = os.environ.get(f"{prefijo}_PASSWORD_HASH", "").strip()
+        clave = os.environ.get(f"{prefijo}_PASSWORD", "")
+        if usuario and (ph or clave):
+            usuarios[usuario.lower()] = {
+                "password_hash": ph or generate_password_hash(clave),
+                "rol": rol,
+            }
+    if usuarios:
+        return usuarios
+
+    # 3) Credenciales de desarrollo (CAMBIAR antes de usar en serio).
+    print("[Auth] ADVERTENCIA: usando credenciales de desarrollo por defecto "
+          "(admin/admin123, lector/lector123). Crea 'auth_users.json' o define "
+          "variables de entorno antes de usar en producción.")
+    return {
+        "admin":  {"password_hash": generate_password_hash("admin123"),  "rol": "editor"},
+        "lector": {"password_hash": generate_password_hash("lector123"), "rol": "lector"},
+    }
+
+
+USERS = _cargar_usuarios()
+
+# Endpoints (nombre de la función de vista) con acceso especial.
+PUBLIC_ENDPOINTS = {"login", "logout", "static"}   # sin sesión
+VIEWER_ENDPOINTS = {"tabla_contratos"}             # permitidos también al lector
+
+
+def _destino_seguro(destino, fallback):
+    """Evita open-redirect: solo acepta rutas internas ('/algo')."""
+    if destino and destino.startswith("/") and not destino.startswith("//"):
+        return destino
+    return fallback
+
+
+@app.before_request
+def _control_de_acceso():
+    """Guardián global fail-closed. Todo exige 'editor' salvo las excepciones."""
+    endpoint = request.endpoint
+    # Rutas inexistentes (endpoint None) o públicas: no se tocan.
+    if endpoint is None or endpoint in PUBLIC_ENDPOINTS:
+        return None
+
+    rol = session.get("rol")
+
+    # 1) No autenticado.
+    if not rol:
+        if request.method == "GET":
+            return redirect(url_for("login", next=request.path))
+        abort(401)  # POST/JSON sin sesión
+
+    # 2) Editor: acceso total.
+    if rol == "editor":
+        return None
+
+    # 3) Lector: solo lo explícitamente permitido.
+    if endpoint in VIEWER_ENDPOINTS:
+        return None
+    if request.method == "GET":
+        return redirect(url_for(
+            "tabla_contratos",
+            msg="Tu cuenta es de solo lectura: únicamente puedes consultar la tabla de contratos.",
+            cat="warning",
+        ))
+    abort(403)  # intento de acción (POST) por un lector
+
+
+@app.route("/login", methods=["GET", "POST"])
+def login():
+    # Si ya hay sesión, enviar a su destino natural.
+    if session.get("rol") == "editor":
+        return redirect(url_for("index"))
+    if session.get("rol") == "lector":
+        return redirect(url_for("tabla_contratos"))
+
+    error = None
+    if request.method == "POST":
+        usuario = (request.form.get("usuario") or "").strip()
+        clave = request.form.get("clave") or ""
+        registro = USERS.get(usuario.lower())
+        if registro and check_password_hash(registro["password_hash"], clave):
+            session.clear()
+            session["usuario"] = usuario
+            session["rol"] = registro["rol"]
+            session.permanent = True
+            if registro["rol"] == "editor":
+                return redirect(_destino_seguro(request.args.get("next"), url_for("index")))
+            return redirect(url_for("tabla_contratos"))
+        error = "Usuario o contraseña incorrectos."
+
+    return render_template("login.html", error=error)
+
+
+@app.route("/logout")
+def logout():
+    session.clear()
+    return redirect(url_for("login"))
+
 
 # --- Estado del Contrato ---
 # Estados válidos (orden exacto usado en el menú desplegable de la tabla).
