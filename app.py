@@ -6,6 +6,7 @@ import pandas as pd
 import os
 import io
 import re
+import glob
 from datetime import datetime, date, timedelta
 import json
 from werkzeug.security import generate_password_hash, check_password_hash
@@ -387,6 +388,84 @@ def _pdf_filename_para(tipo_contrato, contract_number):
     return f"{prefijo}{num}.pdf"
 
 
+# --- Expediente digital por carpeta: pdfs/<numero>_<anio>/ ---
+def _anio_contrato_seguro(contract_number=None, contract_date=None, start_date=None, acta_inicio_date=None):
+    """Año (4 díg.) del expediente. Prioridad: contract_date -> start_date -> acta_inicio_date
+    -> fecha del contrato en el Excel (por número) -> año actual. Nunca lanza excepción."""
+    anio = _anio_de_contrato({"contract_date": contract_date or "", "start_date": start_date or ""})
+    if not anio and acta_inicio_date:
+        anio = _anio_de_contrato({"contract_date": acta_inicio_date, "start_date": ""})
+    if not anio and contract_number not in (None, ""):
+        try:
+            dfx = pd.read_excel("contracts.xlsx")
+            serie = dfx["contract_number"].apply(_normalizar_numero)
+            fila = dfx[serie == _normalizar_numero(contract_number)]
+            if not fila.empty:
+                r = fila.iloc[0]
+                anio = _anio_de_contrato({"contract_date": r.get("contract_date", ""),
+                                          "start_date": r.get("start_date", "")})
+        except Exception:
+            pass
+    return anio or str(date.today().year)
+
+
+def _nombre_carpeta_contrato(contract_number, contract_date=None, start_date=None, acta_inicio_date=None):
+    """Nombre de la subcarpeta del expediente: '<numero>_<anio>' (p. ej. '30_2025').
+    Devuelve '' si el número no es válido (se usa la raíz pdfs/ como respaldo)."""
+    num = _normalizar_numero(contract_number)
+    if not num:
+        return ""
+    return f"{num}_{_anio_contrato_seguro(contract_number, contract_date, start_date, acta_inicio_date)}"
+
+
+def obtener_carpeta_contrato(contract_number, contract_date=None, start_date=None, acta_inicio_date=None):
+    """Devuelve la ruta ABSOLUTA de 'pdfs/<numero>_<anio>/' y la crea si no existe
+    (os.makedirs exist_ok=True). Si no hay número válido, devuelve la raíz PDF_DIR."""
+    carpeta = _nombre_carpeta_contrato(contract_number, contract_date, start_date, acta_inicio_date)
+    destino = os.path.join(PDF_DIR, carpeta) if carpeta else PDF_DIR
+    os.makedirs(destino, exist_ok=True)
+    return destino
+
+
+def _archivar_pdf(filename, contract_number, contract_date=None, start_date=None, acta_inicio_date=None):
+    """Mueve 'pdfs/<filename>' (recién generado en la raíz) a 'pdfs/<numero>_<anio>/<filename>'.
+    Idempotente y seguro: si el archivo no está en la raíz, no hace nada; si el destino existe,
+    lo reemplaza de forma atómica (os.replace). Nunca interrumpe el flujo (solo avisa)."""
+    if not filename:
+        return
+    base = os.path.basename(str(filename))
+    origen = os.path.join(PDF_DIR, base)
+    if not os.path.exists(origen):
+        return
+    destino_dir = obtener_carpeta_contrato(contract_number, contract_date, start_date, acta_inicio_date)
+    if os.path.abspath(destino_dir) == os.path.abspath(PDF_DIR):
+        return  # sin número válido: el PDF se queda en la raíz
+    try:
+        os.replace(origen, os.path.join(destino_dir, base))
+    except Exception as e:
+        print(f"[Expediente] No se pudo archivar '{base}' en '{destino_dir}': {e}")
+
+
+def _resolver_pdf(filename, contract_number=None, contract_date=None, start_date=None, acta_inicio_date=None):
+    """Localiza un PDF existente y devuelve (directorio, filename_basename), o None.
+
+    Orden de búsqueda (retrocompatible): 1) subcarpeta esperada '<n>_<anio>' (si se conoce el
+    número); 2) cualquier subcarpeta de pdfs/; 3) raíz pdfs/ (contratos antiguos sin migrar)."""
+    base = os.path.basename(str(filename or ""))
+    if not base:
+        return None
+    if contract_number not in (None, ""):
+        carpeta = _nombre_carpeta_contrato(contract_number, contract_date, start_date, acta_inicio_date)
+        if carpeta and os.path.exists(os.path.join(PDF_DIR, carpeta, base)):
+            return (os.path.join(PDF_DIR, carpeta), base)
+    hits = glob.glob(os.path.join(PDF_DIR, "*", base))
+    if hits:
+        return (os.path.dirname(hits[0]), base)
+    if os.path.exists(os.path.join(PDF_DIR, base)):
+        return (PDF_DIR, base)
+    return None
+
+
 def _pdf_a_docx(nombre_pdf):
     """Convierte el nombre de un PDF en su equivalente .docx ('X.pdf' -> 'X.docx').
 
@@ -500,6 +579,17 @@ def _fecha_iso(valor):
     return m.group(1) if m else s
 
 
+def _anio_de_contrato(rec):
+    """Año (4 díg.) del contrato a partir de 'contract_date' o, en su defecto,
+    'start_date'. Seguro ante vacío/NaT/Timestamp/'YYYY-MM-DD'. Devuelve '' si no hay."""
+    for campo in ("contract_date", "start_date"):
+        iso = _fecha_iso(rec.get(campo, ""))
+        m = re.match(r"(\d{4})", str(iso))
+        if m:
+            return m.group(1)
+    return ""
+
+
 def _clave_natural_contrato(valor):
     """Clave de orden NATURAL para 'contract_number' (normaliza 8.0 -> '8').
 
@@ -572,6 +662,128 @@ def _monto_a_numero(valor):
         if len(d) > len(mejor):
             mejor = d
     return mejor
+
+
+# --- Consolidación de Plazo / Fechas / Valor / Estado con sus Otrosíes ---
+# Estados que NO se recalculan automáticamente (manuales/jurídicos).
+_ESTADOS_PROTEGIDOS = ("suspendido", "liquidado", "finalizado")
+# Columnas internas (valores base originales) ocultas en /tabla_contratos.
+_INTERNAL_COLS = ("value_base", "contract_time_base", "end_date_base")
+_MESES_UNIDAD_RE = re.compile(r"(\d+)\D*?(años?|meses?|d[ií]as?)", re.IGNORECASE)
+
+
+def _parse_meses(texto):
+    """Primera cantidad de meses de un texto de duración: '1 año'->12, 'seis (6) meses'->6,
+    '9 meses'->9. Devuelve None si no hay número+unidad reconocible."""
+    m = _MESES_UNIDAD_RE.search(str(texto or ""))
+    if not m:
+        return None
+    n, u = int(m.group(1)), m.group(2).lower()
+    if u.startswith("a"):
+        return n * 12
+    if u.startswith("m"):
+        return n
+    return 0  # días: se aproxima a 0 meses
+
+
+def _estado_por_fechas(start_iso, end_iso, hoy):
+    """'Sin iniciar'/'Activo'/'Finalizado' según fechas (None si no hay 'end' válido).
+    Coherente con _clase_fila_semaforo: hoy >= end -> Finalizado."""
+    me = re.match(r"(\d{4})-(\d{2})-(\d{2})", str(end_iso or ""))
+    if not me:
+        return None
+    fin = date(int(me.group(1)), int(me.group(2)), int(me.group(3)))
+    ms = re.match(r"(\d{4})-(\d{2})-(\d{2})", str(start_iso or ""))
+    if ms:
+        ini = date(int(ms.group(1)), int(ms.group(2)), int(ms.group(3)))
+        if ini > hoy:
+            return "Sin iniciar"
+    return "Finalizado" if hoy >= fin else "Activo"
+
+
+def _otrosi_ks_fila(df, idx):
+    """Números de Otrosí con valor presentes en la fila 'idx' (orden ascendente)."""
+    ks = []
+    for c in df.columns:
+        m = re.match(r"^objeto_otrosi_(\d+)$", str(c))
+        if m:
+            v = df.at[idx, c]
+            if not (pd.isna(v) or str(v).strip().lower() in ("", "nan", "none")):
+                ks.append(int(m.group(1)))
+    return sorted(ks)
+
+
+def _set_cell(df, idx, col, val):
+    """Escribe una celda creando la columna (object) si no existe, sin romper dtype."""
+    if col not in df.columns:
+        df[col] = ""
+    df[col] = df[col].astype(object)
+    df.at[idx, col] = val
+
+
+def _consolidar_fila(df, idx, hoy=None):
+    """Recalcula (idempotente) value/end_date/contract_time/contract_status de la fila 'idx'
+    desde columnas BASE (capturadas una sola vez) + sus Otrosíes. NO re-suma al editar.
+
+    - start_date: se conserva (el otrosí extiende el fin, no el inicio).
+    - value = value_base + Σ adiciones (solo si hay adición real), con formatear_moneda().
+    - end_date = max(end_date_base, fines de otrosíes).
+    - contract_time = meses_base + Σ meses de otrosíes.
+    - contract_status: recalculado por fechas, salvo estados protegidos.
+    Los valores individuales valor_otrosi_<k> NO se tocan.
+    """
+    hoy = hoy or date.today()
+    ks = _otrosi_ks_fila(df, idx)
+
+    if ks:
+        # Captura de bases (una sola vez por fila).
+        for base_col, real_col in (("value_base", "value"),
+                                   ("contract_time_base", "contract_time"),
+                                   ("end_date_base", "end_date")):
+            cur_base = df.at[idx, base_col] if base_col in df.columns else None
+            if base_col not in df.columns or pd.isna(cur_base) or str(cur_base).strip().lower() in ("", "nan", "none"):
+                cur_real = df.at[idx, real_col] if real_col in df.columns else ""
+                _set_cell(df, idx, base_col, "" if pd.isna(cur_real) else str(cur_real))
+
+        # VALUE consolidado (solo si algún otrosí adiciona valor).
+        add_val = 0
+        for k in ks:
+            adic = str(df.at[idx, f"adiciona_valor_otrosi_{k}"] if f"adiciona_valor_otrosi_{k}" in df.columns else "").strip().lower()
+            if adic in ("sí", "si"):
+                add_val += int(_monto_a_numero(df.at[idx, f"valor_otrosi_{k}"]) or 0)
+        base_val = _monto_a_numero(df.at[idx, "value_base"])
+        if add_val > 0 and str(base_val).strip() != "":
+            _set_cell(df, idx, "value", formatear_moneda(int(base_val) + add_val))
+
+        # END_DATE consolidado = max(base, fines de otrosíes).
+        fines = []
+        b = _fecha_iso(df.at[idx, "end_date_base"])
+        if re.match(r"\d{4}-\d{2}-\d{2}", str(b)):
+            fines.append(b)
+        for k in ks:
+            f = _fecha_iso(df.at[idx, f"fecha_fin_otrosi_{k}"]) if f"fecha_fin_otrosi_{k}" in df.columns else ""
+            if re.match(r"\d{4}-\d{2}-\d{2}", str(f)):
+                fines.append(f)
+        if fines:
+            _set_cell(df, idx, "end_date", max(fines))
+
+        # CONTRACT_TIME consolidado = meses_base + Σ meses de otrosíes.
+        base_m = _parse_meses(df.at[idx, "contract_time_base"])
+        if base_m is not None:
+            add_m = sum((_parse_meses(df.at[idx, f"duracion_otrosi_{k}"]) or 0) for k in ks)
+            _set_cell(df, idx, "contract_time", f"{base_m + add_m} meses ({base_m} originales + {add_m} de otrosíes)")
+
+    # STATUS (foto del momento), salvo estados protegidos.
+    estado = str(df.at[idx, "contract_status"] if "contract_status" in df.columns else "").strip()
+    if estado.lower() not in _ESTADOS_PROTEGIDOS:
+        nuevo = _estado_por_fechas(
+            _fecha_iso(df.at[idx, "start_date"]) if "start_date" in df.columns else "",
+            _fecha_iso(df.at[idx, "end_date"]) if "end_date" in df.columns else "",
+            hoy,
+        )
+        if nuevo:
+            _set_cell(df, idx, "contract_status", nuevo)
+    return df
 
 
 def _row_para_edicion(row):
@@ -751,7 +963,7 @@ def _acta_liq_filename_para(contract_number):
 
 # Columnas crudas del historial de Otrosíes (legadas y numeradas) que se consolidan en
 # una sola columna 'Otrosíes' en la tabla web, por lo que se OCULTAN del listado dinámico.
-_OTROSI_COL_RE = re.compile(r"^(objeto|valor|duracion|observaciones|adiciona_valor|fecha)_otrosi(_\d+)?$")
+_OTROSI_COL_RE = re.compile(r"^(objeto|modifica_objeto|valor|duracion|observaciones|adiciona_valor|fecha|fecha_inicio|fecha_fin)_otrosi(_\d+)?$")
 
 
 def _otrosi_filename_para(contract_number, n):
@@ -760,6 +972,19 @@ def _otrosi_filename_para(contract_number, n):
     if not num:
         return None
     return f"Otrosi_{num}_{n}.pdf"
+
+
+def _siguiente_num_otrosi_rec(rec):
+    """Siguiente consecutivo de Otrosí a partir de un registro (dict) de fila.
+
+    Espejo de '_siguiente_num_otrosi' (que opera sobre df+idx): cuenta las columnas
+    'objeto_otrosi_<N>' con valor no vacío y devuelve max(N)+1 (1 si no hay ninguno)."""
+    max_n = 0
+    for k, v in rec.items():
+        m = re.match(r"^objeto_otrosi_(\d+)$", str(k))
+        if m and str(v).strip().lower() not in ("", "nan", "none"):
+            max_n = max(max_n, int(m.group(1)))
+    return max_n + 1
 
 
 def _otrosi_nums_en_fila(rec):
@@ -1413,8 +1638,14 @@ def otrosi_form():
     contratos = []
     if os.path.exists(excel_file):
         try:
-            df = pd.read_excel(excel_file)
-            contratos = df.to_dict(orient="records")
+            df = pd.read_excel(excel_file).fillna("")
+            # Se adjunta a cada registro su índice de fila (para selección exacta sin
+            # colisiones de número repetido) y el año del contrato (para el desplegable).
+            for i, rec in enumerate(df.to_dict(orient="records")):
+                rec["row_index"] = i
+                rec["anio_contrato"] = _anio_de_contrato(rec)
+                rec["siguiente_otrosi"] = _siguiente_num_otrosi_rec(rec)
+                contratos.append(rec)
         except Exception as e:
             contratos = []
     # Renderiza el formulario y pasa la lista de contratos
@@ -1497,23 +1728,38 @@ def tabla_contratos():
                 if _col not in df.columns:
                     df[_col] = ""
             records = df.to_dict(orient="records")
+            # Índice real de fila (antes de ordenar) para acciones por fila exacta (p. ej.
+            # editar un otrosí concreto). Se retira del dict al armar 'pdf_info' para que NO
+            # aparezca como columna en la tabla.
+            for _i, _r in enumerate(records):
+                _r["__row_index"] = _i
             # Orden de PRESENTACIÓN (solo en memoria; NO reordena ni reescribe el Excel, ni
-            # afecta el orden A..I de Google Sheets): por número de contrato (natural) y luego
-            # por fecha de inicio, ascendente. 'pdf_info' se arma después, en este mismo orden.
+            # afecta el orden A..I de Google Sheets): por FECHA DE CONTRATO ascendente
+            # (cronológico, más antiguo primero: 2024 -> 2025 -> 2026) y, a igualdad, por
+            # número de contrato (natural) ascendente. Fechas vacías/no-ISO quedan al final.
+            # 'pdf_info' se arma después, en este mismo orden.
             records.sort(key=lambda r: (
+                _clave_fecha_orden(r.get("contract_date", "")),
                 _clave_natural_contrato(r.get("contract_number", "")),
-                _clave_fecha_orden(r.get("start_date", "")),
             ))
             # Columnas crudas del historial de Otrosíes que se ocultan del listado dinámico
             # (se muestran consolidadas en la columna 'Otrosíes').
-            hidden_cols = [c for c in df.columns if _OTROSI_COL_RE.match(str(c))]
+            hidden_cols = [c for c in df.columns if _OTROSI_COL_RE.match(str(c)) or str(c) in _INTERNAL_COLS]
             # Info de acciones por fila (PDF + edición), en lista paralela a 'records'
             # para no añadir columnas a la tabla dinámica.
             pdf_info = []
             for rec in records:
+                row_index = rec.pop("__row_index")   # se retira: NO se muestra como columna
                 tipo = str(rec.get("tipo_contrato", "")).strip()
                 fname = _pdf_filename_para(tipo, rec.get("contract_number", ""))
                 numero = _normalizar_numero(rec.get("contract_number", ""))
+                # Existencia de PDF robusta: busca en la subcarpeta de expediente '<n>_<anio>/'
+                # y, como respaldo, en la raíz pdfs/ (contratos antiguos sin migrar).
+                def _pdf_ok(fn, _rec=rec, _num=numero):
+                    return bool(fn) and _resolver_pdf(
+                        fn, _num, _rec.get("contract_date"), _rec.get("start_date"),
+                        _rec.get("acta_inicio_date"),
+                    ) is not None
                 acta_fname = _acta_filename_para(rec.get("contract_number", ""))
                 susp_fname = _suspension_filename_para(rec.get("contract_number", ""))
                 liq_fname = _acta_liq_filename_para(rec.get("contract_number", ""))
@@ -1526,7 +1772,7 @@ def tabla_contratos():
                     otrosi_items.append({
                         "num": n,
                         "filename": ofn,
-                        "exists": bool(ofn) and os.path.exists(os.path.join(PDF_DIR, ofn)),
+                        "exists": _pdf_ok(ofn),
                         "word_filename": ofn_word,
                         "word_exists": bool(ofn_word) and os.path.exists(os.path.join(DOCUMENTOS_WORD_DIR, ofn_word)),
                     })
@@ -1535,7 +1781,7 @@ def tabla_contratos():
                 liq_word = _pdf_a_docx(liq_fname)
                 pdf_info.append({
                     "filename": fname,
-                    "exists": bool(fname) and os.path.exists(os.path.join(PDF_DIR, fname)),
+                    "exists": _pdf_ok(fname),
                     "numero": numero,
                     "row_class": _clase_fila_semaforo(
                         rec.get("contract_status", ""), rec.get("end_date", "")
@@ -1545,19 +1791,20 @@ def tabla_contratos():
                     # tiene generador y tiene número (se regenera desde el Excel).
                     "word_contrato": bool(numero) and tipo in GEN_BY_TIPO,
                     "acta_filename": acta_fname,
-                    "acta_exists": bool(acta_fname) and os.path.exists(os.path.join(PDF_DIR, acta_fname)),
+                    "acta_exists": _pdf_ok(acta_fname),
                     "acta_word_filename": acta_word,
                     "acta_word_exists": bool(acta_word) and os.path.exists(os.path.join(DOCUMENTOS_WORD_DIR, acta_word)),
                     "susp_filename": susp_fname,
-                    "susp_exists": bool(susp_fname) and os.path.exists(os.path.join(PDF_DIR, susp_fname)),
+                    "susp_exists": _pdf_ok(susp_fname),
                     "susp_word_filename": susp_word,
                     "susp_word_exists": bool(susp_word) and os.path.exists(os.path.join(DOCUMENTOS_WORD_DIR, susp_word)),
                     "liq_filename": liq_fname,
-                    "liq_exists": bool(liq_fname) and os.path.exists(os.path.join(PDF_DIR, liq_fname)),
+                    "liq_exists": _pdf_ok(liq_fname),
                     "liq_word_filename": liq_word,
                     "liq_word_exists": bool(liq_word) and os.path.exists(os.path.join(DOCUMENTOS_WORD_DIR, liq_word)),
                     "otrosi_count": len(otrosi_items),
                     "otrosi_items": otrosi_items,
+                    "row_index": row_index,
                 })
             return render_template(
                 "tabla_contratos.html",
@@ -1610,11 +1857,16 @@ def ver_pdf(filename):
     'send_from_directory' evita el path traversal (rutas fuera de 'pdfs/').
     Si el archivo no existe, se informa al usuario sin generar un error 500.
     """
-    if not os.path.exists(os.path.join(PDF_DIR, filename)):
+    # Resuelve la ubicación real: subcarpeta de expediente '<n>_<anio>/' primero y, como
+    # respaldo, la raíz pdfs/ (contratos antiguos aún sin migrar). 'filename' se reduce a
+    # su nombre base y 'send_from_directory' impide el path traversal.
+    resuelto = _resolver_pdf(filename)
+    if not resuelto:
         return "El PDF no se encuentra disponible.", 404
+    directorio, base = resuelto
     try:
         # as_attachment=False -> se muestra en línea (nueva pestaña), no se descarga.
-        return send_from_directory(PDF_DIR, filename, as_attachment=False)
+        return send_from_directory(directorio, base, as_attachment=False)
     except Exception:
         return "El PDF no se encuentra disponible.", 404
 
@@ -1786,6 +2038,8 @@ def editar_contrato(contract_number):
 
     # Regenera el PDF con los valores numéricos crudos (el generador formatea internamente).
     generador(datos)
+    _archivar_pdf(_pdf_filename_para(datos.get("tipo_contrato"), datos.get("contract_number")),
+                  datos.get("contract_number"), datos.get("contract_date"), datos.get("start_date"))
 
     # Guarda en Excel los montos formateados (cifra + letras), igual que en la creación.
     for campo in MONEY_FIELDS_BY_TIPO.get(tipo, []):
@@ -1814,6 +2068,8 @@ def create_obra():
     datos['tipo_contrato'] = 'Obra Civil' # Añadir tipo de contrato
     datos['contract_status'] = DEFAULT_CONTRACT_STATUS  # Estado inicial del contrato
     generar_pdf_obra(datos)  # el PDF formatea internamente los montos numéricos a letras
+    _archivar_pdf(_pdf_filename_para(datos.get("tipo_contrato"), datos.get("contract_number")),
+                  datos.get("contract_number"), datos.get("contract_date"), datos.get("start_date"))
 
     # Guardar en Excel la versión formateada (cifra + letras) de los montos
     datos['value'] = formatear_moneda(datos.get('value', ''))
@@ -1850,6 +2106,8 @@ def create_construccion():
     _recalcular_anticipo(datos)
     _aplicar_opcion_anticipo(datos)  # 'sin_anticipo' limpia todo dato de anticipo
     generar_pdf_construccion(datos)  # el PDF formatea internamente los montos numéricos a letras
+    _archivar_pdf(_pdf_filename_para(datos.get("tipo_contrato"), datos.get("contract_number")),
+                  datos.get("contract_number"), datos.get("contract_date"), datos.get("start_date"))
 
     # Guardar en Excel la versión formateada (cifra + letras) de los montos
     datos['value'] = formatear_moneda(datos.get('value', ''))
@@ -1882,6 +2140,8 @@ def create_suministro():
     datos['tipo_contrato'] = 'Suministro e Instalación' # Añadir tipo de contrato
     datos['contract_status'] = DEFAULT_CONTRACT_STATUS  # Estado inicial del contrato
     generar_pdf_suministro(datos)  # el PDF formatea internamente los montos numéricos a letras
+    _archivar_pdf(_pdf_filename_para(datos.get("tipo_contrato"), datos.get("contract_number")),
+                  datos.get("contract_number"), datos.get("contract_date"), datos.get("start_date"))
 
     # Guardar en Excel la versión formateada (cifra + letras) de los montos
     datos['value'] = formatear_moneda(datos.get('value', ''))
@@ -1912,6 +2172,8 @@ def create_prestacion():
     datos['tipo_contrato'] = 'Prestación de Servicios' # Añadir tipo de contrato
     datos['contract_status'] = DEFAULT_CONTRACT_STATUS  # Estado inicial del contrato
     generar_pdf_prestacion(datos)  # el PDF formatea internamente los montos numéricos a letras
+    _archivar_pdf(_pdf_filename_para(datos.get("tipo_contrato"), datos.get("contract_number")),
+                  datos.get("contract_number"), datos.get("contract_date"), datos.get("start_date"))
 
     # Guardar en Excel la versión formateada (cifra + letras) de los montos
     datos['value'] = formatear_moneda(datos.get('value', ''))
@@ -1942,6 +2204,8 @@ def create_orden_servicio():
     datos['tipo_contrato'] = 'Orden de Servicio' # Añadir tipo de contrato
     datos['contract_status'] = DEFAULT_CONTRACT_STATUS  # Estado inicial del contrato
     generar_pdf_orden_servicio(datos)  # el PDF formatea internamente el monto numérico a letras
+    _archivar_pdf(_pdf_filename_para(datos.get("tipo_contrato"), datos.get("contract_number")),
+                  datos.get("contract_number"), datos.get("contract_date"), datos.get("start_date"))
 
     # Guardar en Excel la versión formateada (cifra + letras) del valor
     datos['value'] = formatear_moneda(datos.get('value', ''))
@@ -1971,6 +2235,8 @@ def create_transporte():
     datos['tipo_contrato'] = 'Transporte de Material'  # Añadir tipo de contrato
     datos['contract_status'] = DEFAULT_CONTRACT_STATUS  # Estado inicial del contrato
     generar_pdf_transporte(datos)  # el PDF formatea internamente los montos numéricos a letras
+    _archivar_pdf(_pdf_filename_para(datos.get("tipo_contrato"), datos.get("contract_number")),
+                  datos.get("contract_number"), datos.get("contract_date"), datos.get("start_date"))
 
     # Guardar en Excel la versión formateada (cifra + letras) de los montos
     datos['value'] = formatear_moneda(datos.get('value', ''))
@@ -2021,9 +2287,20 @@ def create_otrosi():
     # El formulario SIEMPRE envía el número como texto (p. ej. "43"), mientras que en
     # el Excel la columna 'contract_number' puede estar almacenada como entero (int64).
     numero_contrato = (datos.get('contract_number') or "").strip()
-    objeto_otrosi = datos.get('contract_object')
+    # ¿Se modifica el objeto contractual? ("si"/"no"). Por defecto "si" (retrocompatible).
+    modifica_objeto = (datos.get('modifica_objeto') or 'si').strip().lower()
+    if modifica_objeto == 'no':
+        objeto_otrosi = "No se modifica el objeto contractual."
+        datos['modifica_objeto'] = 'no'          # el PDF emite la PRIMERA fija
+    else:
+        modifica_objeto = 'si'
+        objeto_otrosi = datos.get('contract_object')
+        datos['modifica_objeto'] = 'si'
     duracion_otrosi = datos.get('contract_time')
     observaciones_otrosi = datos.get('special_observations')
+    # Fechas del plazo prorrogado (opcionales): 'YYYY-MM-DD' o '' si se dejan vacías.
+    fecha_inicio_otrosi = (datos.get('fecha_inicio_otrosi') or "").strip()
+    fecha_fin_otrosi = (datos.get('fecha_fin_otrosi') or "").strip()
 
     # ¿Se adiciona valor al Otrosí? ("si"/"no"). Por defecto "si" para no romper el flujo previo.
     adiciona_valor = (datos.get('adiciona_valor') or 'si').strip().lower()
@@ -2062,21 +2339,31 @@ def create_otrosi():
         # ("43") devuelve siempre False y el contrato "no se encuentra".
         # _normalizar_numero unifica enteros, flotantes (43.0 -> "43") y texto.
         numeros_norm = df['contract_number'].apply(_normalizar_numero)
-        mask = numeros_norm == _normalizar_numero(numero_contrato)
-        if not mask.any():
-            # Log detallado para diagnosticar rápidamente un fallo de coincidencia.
-            disponibles = sorted(set(numeros_norm.tolist()))
-            print(
-                f"[Otrosí] No se encontró el contrato '{numero_contrato}'. "
-                f"Números disponibles en el Excel: {disponibles}"
-            )
-            return (
-                f"Error: No se encontró el contrato con el número '{numero_contrato}'. "
-                f"Verifica que el contrato exista en la lista de contratos.",
-                404,
-            )
 
-        idx = df.index[mask][0]
+        # Selección EXACTA por índice de fila (evita colisiones de número repetido en
+        # años distintos). Si el índice no viene o no concuerda con el número, se usa el
+        # comportamiento anterior: primera coincidencia por número.
+        idx = None
+        fila_sel = str(datos.get('contract_row', '') or '').strip()
+        if fila_sel.isdigit():
+            pos = int(fila_sel)
+            if pos in df.index and _normalizar_numero(df.at[pos, 'contract_number']) == _normalizar_numero(numero_contrato):
+                idx = pos
+        if idx is None:
+            mask = numeros_norm == _normalizar_numero(numero_contrato)
+            if not mask.any():
+                # Log detallado para diagnosticar rápidamente un fallo de coincidencia.
+                disponibles = sorted(set(numeros_norm.tolist()))
+                print(
+                    f"[Otrosí] No se encontró el contrato '{numero_contrato}'. "
+                    f"Números disponibles en el Excel: {disponibles}"
+                )
+                return (
+                    f"Error: No se encontró el contrato con el número '{numero_contrato}'. "
+                    f"Verifica que el contrato exista en la lista de contratos.",
+                    404,
+                )
+            idx = df.index[mask][0]
 
         # --- NUMERACIÓN AUTOMÁTICA ---
         # Se asigna el siguiente consecutivo de Otrosí para ESTE contrato (1, 2, 3, ...).
@@ -2092,13 +2379,19 @@ def create_otrosi():
             f"duracion_otrosi_{num_otrosi}": str(duracion_otrosi),
             f"observaciones_otrosi_{num_otrosi}": str(observaciones_otrosi),
             f"adiciona_valor_otrosi_{num_otrosi}": "Sí" if adiciona_valor == 'si' else "No",
+            f"modifica_objeto_otrosi_{num_otrosi}": "Sí" if modifica_objeto == 'si' else "No",
             f"fecha_otrosi_{num_otrosi}": fecha_otrosi,
+            f"fecha_inicio_otrosi_{num_otrosi}": fecha_inicio_otrosi,
+            f"fecha_fin_otrosi_{num_otrosi}": fecha_fin_otrosi,
         }
         for col, val in cols_otrosi.items():
             if col not in df.columns:
                 df[col] = ""                 # crea la columna si aún no existe
             df[col] = df[col].astype(object)  # evita conflictos de dtype al escribir
             df.at[idx, col] = val
+
+        # Consolida plazo/fechas/valor/estado de la fila con sus otrosíes (idempotente).
+        _consolidar_fila(df, idx)
 
         # Guardar el Excel actualizado
         df.to_excel(excel_file, index=False)
@@ -2107,7 +2400,11 @@ def create_otrosi():
         # Generar el PDF del Otrosí (numerado, sin sobrescribir los anteriores).
         datos['otrosi_num'] = str(num_otrosi)
         datos['fecha_otrosi'] = fecha_otrosi
+        datos['contract_row'] = str(idx)        # fila exacta para el PDF (sin colisiones)
         generar_pdf_otrosi(datos)
+        _archivar_pdf(_otrosi_filename_para(numero_contrato, num_otrosi), numero_contrato,
+                      df.at[idx, "contract_date"] if "contract_date" in df.columns else None,
+                      df.at[idx, "start_date"] if "start_date" in df.columns else None)
         # Generar también la versión Word del Otrosí (misma fuente de contenido; no rompe si falla).
         _generar_word_best_effort(
             generar_pdf_otrosi, datos, _pdf_a_docx(_otrosi_filename_para(numero_contrato, num_otrosi))
@@ -2122,6 +2419,118 @@ def create_otrosi():
     except Exception as e:
         print(f"[Otrosí] Error al procesar el Otrosí para el contrato '{numero_contrato}': {e}")
         return f"Error al procesar el Otrosí: {e}", 500
+
+
+@app.route("/editar_otrosi/<int:row_index>/<int:k>", methods=["GET", "POST"])
+def editar_otrosi(row_index, k):
+    """Edita el Otrosí N.° k de la fila exacta 'row_index': actualiza SOLO sus columnas
+    '*_otrosi_<k>' y reemplaza su PDF 'Otrosi_<n>_<k>.pdf'. No crea otrosíes nuevos ni
+    altera los demás (nunca llama a _siguiente_num_otrosi)."""
+    excel_file = "contracts.xlsx"
+    if not os.path.exists(excel_file):
+        return "No hay contratos registrados o el archivo no existe.", 404
+    df = pd.read_excel(excel_file)
+    if row_index not in df.index:
+        return "Error: fila de contrato no encontrada.", 404
+    col_obj = f"objeto_otrosi_{k}"
+    if col_obj not in df.columns or str(df.at[row_index, col_obj]).strip().lower() in ("", "nan", "none"):
+        return f"Error: no existe el Otrosí N.° {k} para este contrato.", 404
+
+    numero_contrato = _normalizar_numero(df.at[row_index, "contract_number"])
+
+    def _cell(col):
+        return "" if (col not in df.columns or pd.isna(df.at[row_index, col])) else str(df.at[row_index, col])
+
+    # --- GET: pre-llenar el formulario en modo edición ---
+    if request.method == "GET":
+        es_si = _cell(f"adiciona_valor_otrosi_{k}").strip().lower() in ("sí", "si")
+        # Por defecto "si" si la columna no existe (otrosíes creados antes de esta función).
+        _mod_raw = _cell(f"modifica_objeto_otrosi_{k}").strip().lower()
+        modifica_objeto = "no" if _mod_raw == "no" else "si"
+        edit_otrosi = {
+            "row_index": row_index, "k": k,
+            "contract_number": numero_contrato,
+            "employer_name": _cell("employer_name"),
+            "anio_contrato": _anio_de_contrato(df.loc[row_index].to_dict()),
+            "modifica_objeto": modifica_objeto,
+            # Solo se pre-llena el objeto si efectivamente se modifica (si "no", el campo va oculto).
+            "contract_object": _cell(col_obj) if modifica_objeto == "si" else "",
+            "contract_time": _cell(f"duracion_otrosi_{k}"),
+            "special_observations": _cell(f"observaciones_otrosi_{k}"),
+            "adiciona_valor": "si" if es_si else "no",
+            "value": _monto_a_numero(_cell(f"valor_otrosi_{k}")) if es_si else "",
+            "fecha_inicio_otrosi": _fecha_iso(_cell(f"fecha_inicio_otrosi_{k}")),
+            "fecha_fin_otrosi": _fecha_iso(_cell(f"fecha_fin_otrosi_{k}")),
+        }
+        return render_template("form_otrosi.html", contratos=[], edit_otrosi=edit_otrosi)
+
+    # --- POST: actualizar SOLO las columnas del otrosí <k> y reemplazar el PDF ---
+    datos = request.form.to_dict()
+    adiciona_valor = (datos.get('adiciona_valor') or 'si').strip().lower()
+    LEYENDA_SIN_VALOR = "No se adicionó valor a este otrosí."
+    if adiciona_valor == 'no':
+        valor_otrosi = LEYENDA_SIN_VALOR
+        datos['value'] = LEYENDA_SIN_VALOR
+        datos['adiciona_valor'] = 'no'
+    else:
+        adiciona_valor = 'si'
+        valor_otrosi = formatear_moneda(datos.get('value', ''))
+        datos['adiciona_valor'] = 'si'
+
+    fecha_inicio_otrosi = (datos.get('fecha_inicio_otrosi') or "").strip()
+    fecha_fin_otrosi = (datos.get('fecha_fin_otrosi') or "").strip()
+
+    # ¿Se modifica el objeto? Recalcula objeto almacenado y flag; propaga al PDF.
+    modifica_objeto = (datos.get('modifica_objeto') or 'si').strip().lower()
+    if modifica_objeto == 'no':
+        objeto_guardado = "No se modifica el objeto contractual."
+        datos['modifica_objeto'] = 'no'
+    else:
+        modifica_objeto = 'si'
+        objeto_guardado = str(datos.get('contract_object', ''))
+        datos['modifica_objeto'] = 'si'
+
+    # Actualiza EXCLUSIVAMENTE las columnas del otrosí <k> en la fila exacta.
+    # 'fecha_otrosi_<k>' (fecha de creación) se CONSERVA intacta.
+    updates = {
+        f"objeto_otrosi_{k}": objeto_guardado,
+        f"modifica_objeto_otrosi_{k}": "Sí" if modifica_objeto == 'si' else "No",
+        f"valor_otrosi_{k}": str(valor_otrosi),
+        f"duracion_otrosi_{k}": str(datos.get('contract_time', '')),
+        f"observaciones_otrosi_{k}": str(datos.get('special_observations', '')),
+        f"adiciona_valor_otrosi_{k}": "Sí" if adiciona_valor == 'si' else "No",
+        f"fecha_inicio_otrosi_{k}": fecha_inicio_otrosi,
+        f"fecha_fin_otrosi_{k}": fecha_fin_otrosi,
+    }
+    for col, val in updates.items():
+        if col not in df.columns:
+            df[col] = ""
+        df[col] = df[col].astype(object)
+        df.at[row_index, col] = val
+
+    # Consolida plazo/fechas/valor/estado de la fila con sus otrosíes (idempotente).
+    _consolidar_fila(df, row_index)
+
+    df.to_excel(excel_file, index=False)
+    sincronizar_google_sheets()
+
+    # Regenera (sobrescribe) el PDF del otrosí <k> con el MISMO nombre y la misma fila.
+    datos['contract_number'] = numero_contrato
+    datos['contract_row'] = str(row_index)
+    datos['otrosi_num'] = str(k)
+    datos['fecha_otrosi'] = _fecha_iso(_cell(f"fecha_otrosi_{k}")) or date.today().isoformat()
+    generar_pdf_otrosi(datos)
+    _archivar_pdf(_otrosi_filename_para(numero_contrato, k), numero_contrato,
+                  df.at[row_index, "contract_date"] if "contract_date" in df.columns else None,
+                  df.at[row_index, "start_date"] if "start_date" in df.columns else None)
+    _generar_word_best_effort(
+        generar_pdf_otrosi, datos, _pdf_a_docx(_otrosi_filename_para(numero_contrato, k))
+    )
+
+    return redirect(url_for(
+        "tabla_contratos",
+        msg=f"Otrosí N.° {k} actualizado y su PDF reemplazado.",
+    ))
 
 # Acta de Inicio:
 
@@ -2169,6 +2578,7 @@ def create_acta_inicio():
     try:
         # Generar el PDF (recibe el valor numérico crudo; lo formatea internamente).
         generar_pdf_acta_inicio(datos)
+        _archivar_pdf(_acta_filename_para(numero_norm), numero_norm)
         # Generar también la versión Word (misma fuente de contenido; no rompe si falla).
         _generar_word_best_effort(
             generar_pdf_acta_inicio, datos, _pdf_a_docx(_acta_filename_para(numero_norm))
@@ -2245,6 +2655,7 @@ def create_suspension():
     try:
         # Generar el PDF (recibe el valor numérico crudo; lo formatea internamente).
         generar_pdf_suspension(datos)
+        _archivar_pdf(_suspension_filename_para(numero_norm), numero_norm)
         # Generar también la versión Word (misma fuente de contenido; no rompe si falla).
         _generar_word_best_effort(
             generar_pdf_suspension, datos, _pdf_a_docx(_suspension_filename_para(numero_norm))
@@ -2330,6 +2741,7 @@ def create_acta_liquidacion():
     try:
         # Generar el PDF (recibe los valores numéricos crudos; los formatea internamente).
         generar_pdf_acta_liquidacion(datos)
+        _archivar_pdf(_acta_liq_filename_para(numero_norm), numero_norm)
         # Generar también la versión Word (misma fuente de contenido; no rompe si falla).
         _generar_word_best_effort(
             generar_pdf_acta_liquidacion, datos, _pdf_a_docx(_acta_liq_filename_para(numero_norm))

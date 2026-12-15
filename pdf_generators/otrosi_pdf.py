@@ -2,6 +2,7 @@
 """Generador del Otrosí a un contrato existente, en PDF (ReportLab)."""
 
 import os
+import re
 
 import pandas as pd
 from reportlab.lib.pagesizes import letter
@@ -10,18 +11,30 @@ from reportlab.pdfgen import canvas
 
 from pdf_generators.pdf_theme import (
     PageCursor,
-    usar_paleta_default,
+    activar_paleta_por_contratante,
     draw_document_header,
     draw_footer,
     draw_paragraph,
     draw_clause,
     draw_signatures,
     draw_table_flowing,
+    fecha_larga_es,
     get_styles,
     new_page,
     variable_table,
 )
 from pdf_generators.numero_letras import formatear_moneda
+
+
+def _fecha_larga_otrosi(iso):
+    """'2026-03-05' -> '5 de marzo de 2026'. Si no es una fecha ISO válida (o viene
+    vacía), devuelve el texto tal cual, sin lanzar errores."""
+    from datetime import datetime
+    s = str(iso or "").strip()
+    try:
+        return fecha_larga_es(datetime.strptime(s[:10], "%Y-%m-%d"))
+    except (ValueError, TypeError):
+        return s
 
 
 def generar_pdf_otrosi(datos):
@@ -44,16 +57,20 @@ def generar_pdf_otrosi(datos):
     c = canvas.Canvas(filepath, pagesize=letter)
     page_width, page_height = letter
     cursor = PageCursor(page_width, page_height)
-    usar_paleta_default()  # el Otrosí no lleva marca: siempre paleta por defecto
-    styles = get_styles()
     # Título/referencia con el número de Otrosí cuando está disponible.
     etiqueta_otrosi = f"Otrosí No. {otrosi_num}" if otrosi_num else "Otrosí"
     doc_ref = f"{etiqueta_otrosi} al Contrato No. {numero_contrato or 'S/N'}"
 
-    contrato_original = obtener_datos_contrato_original(numero_contrato)
+    # Datos del contrato original (fila exacta si se indicó, para no colisionar números repetidos).
+    contrato_original = obtener_datos_contrato_original(numero_contrato, datos.get("contract_row"))
+
+    # Paleta y logo según la empresa del contrato original (grafito INGEURBANISMO /
+    # carmín ROMBO / azul por defecto), idéntico a los contratos base.
+    logo_marca = activar_paleta_por_contratante(contrato_original.get("employer_name", ""))
+    styles = get_styles()
 
     # --- PÁGINA 1: TÍTULO Y TABLA DE VARIABLES DEL CONTRATO ORIGINAL ---
-    draw_document_header(c, cursor, f"{etiqueta_otrosi} al Contrato No. {numero_contrato or 'S/N'}")
+    draw_document_header(c, cursor, f"{etiqueta_otrosi} al Contrato No. {numero_contrato or 'S/N'}", logo_path=logo_marca)
 
     data_for_table = [
         ("Número de Contrato:", numero_contrato),
@@ -66,6 +83,8 @@ def generar_pdf_otrosi(datos):
         ("Ciudad del Proyecto:", contrato_original.get("project_city", "")),
         ("Valor del Contrato Original:", contrato_original.get("value", "")),
         ("Plazo Original:", contrato_original.get("contract_time", "")),
+        ("Fecha de Inicio (Contrato Original):", _fecha_larga_otrosi(contrato_original.get("start_date", ""))),
+        ("Fecha de Finalización (Contrato Original):", _fecha_larga_otrosi(contrato_original.get("end_date", ""))),
         ("Valor del Anticipo:", contrato_original.get("advance_value", "")),
         ("Póliza de Cumplimiento:", contrato_original.get("warranties_cum", "")),
         ("Póliza de Anticipo:", contrato_original.get("warranties_ant", "")),
@@ -74,6 +93,26 @@ def generar_pdf_otrosi(datos):
         ("Póliza de Salarios:", contrato_original.get("warranties_amp_sal", "")),
         ("Otras Pólizas:", contrato_original.get("warranties_other", "")),
     ]
+    # --- Historial de fechas por cada Otrosí, hasta el consecutivo actual (1..N) ---
+    max_k = 0
+    try:
+        max_k = int(otrosi_num) if otrosi_num else 0
+    except (TypeError, ValueError):
+        max_k = 0
+    if max_k <= 0:
+        # Sin número explícito: contar los otrosíes realmente presentes en la fila.
+        for col in contrato_original:
+            m = re.match(r"^objeto_otrosi_(\d+)$", str(col))
+            if m and str(contrato_original.get(col, "")).strip().lower() not in ("", "nan", "none"):
+                max_k = max(max_k, int(m.group(1)))
+    for kk in range(1, max_k + 1):
+        data_for_table.append(
+            (f"Fecha Inicio Otrosí {kk}:", _fecha_larga_otrosi(contrato_original.get(f"fecha_inicio_otrosi_{kk}", "")))
+        )
+        data_for_table.append(
+            (f"Fecha Finalización Otrosí {kk}:", _fecha_larga_otrosi(contrato_original.get(f"fecha_fin_otrosi_{kk}", "")))
+        )
+
     tabla = variable_table(data_for_table, col_widths=[2.6 * inch, 4.4 * inch])
     draw_table_flowing(c, cursor, tabla, doc_ref)
 
@@ -90,6 +129,9 @@ def generar_pdf_otrosi(datos):
     value = datos.get("value", "[Valor del Otrosí no especificado]")
     contract_time = datos.get("contract_time", "[Duración del Otrosí no especificada]")
     special_observations = datos.get("special_observations", "")
+    # Fechas del plazo prorrogado (opcionales): se reflejan solo si vienen informadas.
+    fecha_inicio_otrosi = (datos.get("fecha_inicio_otrosi") or "").strip()
+    fecha_fin_otrosi = (datos.get("fecha_fin_otrosi") or "").strip()
 
     # ¿Se adiciona valor al Otrosí? Define la redacción de la cláusula SEGUNDA.
     adiciona_valor = str(datos.get("adiciona_valor", "si")).strip().lower()
@@ -107,11 +149,49 @@ def generar_pdf_otrosi(datos):
             f"adiciona al valor inicialmente pactado en el contrato original."
         )
 
+    # Redacción de la cláusula de duración: texto base + fechas si fueron informadas.
+    texto_duracion = (
+        f"En relación con el plazo de ejecución del contrato, este queda en: {contract_time}. El presente "
+        f"plazo se adiciona al plazo inicialmente pactado en el contrato original."
+    )
+    _frases_fecha = []
+    if fecha_inicio_otrosi:
+        _frases_fecha.append(f"inicia el {_fecha_larga_otrosi(fecha_inicio_otrosi)}")
+    if fecha_fin_otrosi:
+        _frases_fecha.append(f"finaliza el {_fecha_larga_otrosi(fecha_fin_otrosi)}")
+    if _frases_fecha:
+        texto_duracion += " La prórroga " + " y ".join(_frases_fecha) + "."
+
+    # Cláusula PRIMERA condicionada al selector "¿Modificar el objeto contractual?".
+    modifica_objeto = str(datos.get("modifica_objeto", "si")).strip().lower()
+    if modifica_objeto == "no":
+        texto_objeto = (
+            "En relación con el objeto del contrato original, este se mantiene, sin presentar "
+            "modificaciones. En consecuencia, las demás condiciones del contrato original, que no "
+            "hayan sido modificadas en tiempo o valor del contrato, se mantienen vigentes."
+        )
+    else:
+        texto_objeto = (
+            f"En relación con el objeto del contrato original, este queda así: {contract_object}. Todas las "
+            f"demás condiciones del contrato original se mantienen vigentes."
+        )
+
+    # Cláusula CUARTA SIEMPRE presente (numeración fija sin saltos). Texto neutro si no hay observaciones.
+    if special_observations:
+        texto_obs = (
+            f"Respecto a las siguientes observaciones especiales: {special_observations}. En caso de "
+            f"presentarse nuevas observaciones especiales, estas complementan las del contrato original."
+        )
+    else:
+        texto_obs = (
+            "El presente Otrosí no presenta nuevas observaciones especiales; se mantienen vigentes las "
+            "del contrato original."
+        )
+
     clausulas = [
         (
             "PRIMERA. OBJETO DEL OTROSÍ:",
-            f"En relación con el objeto del contrato original, este queda así: {contract_object}. Todas las "
-            f"demás condiciones del contrato original se mantienen vigentes.",
+            texto_objeto,
         ),
         (
             "SEGUNDA. VALOR DEL OTROSÍ:",
@@ -119,19 +199,13 @@ def generar_pdf_otrosi(datos):
         ),
         (
             "TERCERA. DURACIÓN DEL OTROSÍ:",
-            f"En relación con el plazo de ejecución del contrato, este queda en: {contract_time}. El presente "
-            f"plazo se adiciona al plazo inicialmente pactado en el contrato original.",
+            texto_duracion,
+        ),
+        (
+            "CUARTA. OBSERVACIONES ESPECIALES:",
+            texto_obs,
         ),
     ]
-
-    if special_observations:
-        clausulas.append(
-            (
-                "CUARTA. OBSERVACIONES ESPECIALES:",
-                f"Respecto a las siguientes observaciones especiales: {special_observations}. En caso de "
-                f"presentarse nuevas observaciones especiales, estas complementan las del contrato original.",
-            )
-        )
 
     clausulas.append(
         (
@@ -154,6 +228,17 @@ def generar_pdf_otrosi(datos):
             "EL CONTRATISTA manifiesta que, a la fecha, no tiene reclamación, queja, demanda ni novedad alguna "
             "contra EL CONTRATANTE, y reconoce que todas las obligaciones de este han sido cumplidas a su "
             "entera satisfacción.",
+        )
+    )
+    clausulas.append(
+        (
+            "OCTAVA. ACTUALIZACIÓN DE PÓLIZAS:",
+            "El contratista tiene el deber legal de actualizar las pólizas del contrato de acuerdo con el "
+            "presente otrosí. En caso de no realizarlo, el contratista manifiesta libre y voluntariamente que "
+            "se hace responsable por todo daño o perjuicio que ocurra en la obra y desfavorezca al contratante, "
+            "además de ser consciente de no recibir pago alguno hasta que actualice, presente y sean aprobadas "
+            "por el contratante por escrito las pólizas actualizadas que son exigidas en el contrato. En caso de "
+            "presentarse nuevas observaciones especiales, estas complementan las del contrato original.",
         )
     )
 
@@ -204,12 +289,15 @@ def generar_pdf_otrosi(datos):
     print(f"PDF del Otrosí generado exitosamente en: {filepath}")
 
 
-def obtener_datos_contrato_original(numero_contrato):
+def obtener_datos_contrato_original(numero_contrato, row_index=None):
     """
     Obtiene los datos del contrato original desde contracts.xlsx.
 
     Args:
         numero_contrato (str): Número del contrato a buscar.
+        row_index (int|str|None): Índice de fila exacto del contrato elegido. Si se
+            indica y es válido, se usa esa fila (evita colisiones de número repetido);
+            en caso contrario se cae a la primera coincidencia por número.
 
     Returns:
         dict: Datos del contrato original (vacío si no se encuentra).
@@ -218,13 +306,23 @@ def obtener_datos_contrato_original(numero_contrato):
     try:
         if os.path.exists(excel_file):
             df = pd.read_excel(excel_file)
-            df["contract_number"] = df["contract_number"].astype(str).str.strip()
-            contrato = df[df["contract_number"] == str(numero_contrato).strip()]
-            if not contrato.empty:
-                datos_contrato = contrato.iloc[0].to_dict()
-                for key, value in datos_contrato.items():
-                    datos_contrato[key] = "" if pd.isna(value) else str(value)
-                return datos_contrato
+            fila = None
+            # 1) Fila exacta por índice (evita colisiones de número repetido).
+            if row_index is not None and str(row_index).strip() != "":
+                try:
+                    pos = int(row_index)
+                    if pos in df.index:
+                        fila = df.loc[pos]
+                except (ValueError, TypeError):
+                    fila = None
+            # 2) Fallback: primera coincidencia por número (comportamiento anterior).
+            if fila is None:
+                serie = df["contract_number"].astype(str).str.strip()
+                cand = df[serie == str(numero_contrato).strip()]
+                if not cand.empty:
+                    fila = cand.iloc[0]
+            if fila is not None:
+                return {k: ("" if pd.isna(v) else str(v)) for k, v in fila.to_dict().items()}
     except Exception as e:
         print(f"Error al leer el contrato original: {e}")
 

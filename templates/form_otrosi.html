@@ -21,22 +21,39 @@
     </header>
 
     <div class="form-container">
-        <h1><i class="bi bi-file-earmark-plus"></i> Crear Otrosí</h1>
+        <h1><i class="bi bi-file-earmark-plus"></i> {% if edit_otrosi %}Editar Otrosí N.° {{ edit_otrosi.k }}{% else %}Crear Otrosí{% endif %}</h1>
 
-        <form action="/create_otrosi" method="post">
+        <form action="{% if edit_otrosi %}{{ url_for('editar_otrosi', row_index=edit_otrosi.row_index, k=edit_otrosi.k) }}{% else %}/create_otrosi{% endif %}" method="post">
+            {% if edit_otrosi %}
+            <!-- MODO EDICIÓN: el contrato y el número de Otrosí están fijados (no se eligen). -->
+            <div class="contract-info">
+                <h3><i class="bi bi-pencil-square"></i> Editando el <strong>Otrosí N.° {{ edit_otrosi.k }}</strong></h3>
+                <p><strong>Contrato N.°:</strong> {{ edit_otrosi.contract_number }}</p>
+                <p><strong>Contratante:</strong> {{ edit_otrosi.employer_name }}{% if edit_otrosi.anio_contrato %} ({{ edit_otrosi.anio_contrato }}){% endif %}</p>
+            </div>
+            {% else %}
             <!-- Selección de contrato -->
             <div class="form-group">
                 <label for="contrato_select">Selecciona el contrato al que se le hará el Otrosí:</label>
                 <select id="contrato_select" name="contract_number" onchange="fillFields()" required>
                     <option value="">-- Selecciona un contrato --</option>
                     {% for contrato in contratos %}
-                        <option value="{{ contrato.contract_number }}">
-                            {{ contrato.contract_number }} - {{ contrato.employer_name }} ({{ contrato.tipo_contrato }})
+                        <option value="{{ contrato.contract_number }}" data-row="{{ contrato.row_index }}">
+                            {{ contrato.contract_number }} - {{ contrato.employer_name }}{% if contrato.anio_contrato %} ({{ contrato.anio_contrato }}){% endif %} - {{ contrato.tipo_contrato }}
                         </option>
                     {% endfor %}
                 </select>
+                <!-- Índice de fila exacto del contrato elegido (evita colisiones de número repetido). -->
+                <input type="hidden" id="contract_row" name="contract_row" value="">
+                <!-- Indicador del número de Otrosí que se elaborará (se actualiza al elegir contrato). -->
+                <p id="otrosi_num_indicator" class="hidden" style="margin-top:8px;font-weight:600;">
+                    <i class="bi bi-info-circle"></i> Se elaborará el
+                    <span id="otrosi_num_value" style="color:#0B3D63;"></span> para este contrato.
+                </p>
             </div>
+            {% endif %}
 
+            {% if not edit_otrosi %}
             <!-- Información del contrato seleccionado (se llena automáticamente) -->
             <div id="contract_info" class="contract-info hidden">
                 <h3><i class="bi bi-info-circle"></i> Información del Contrato Original:</h3>
@@ -44,14 +61,24 @@
                 <p><strong>Contratista:</strong> <span id="info_contractor_name"></span></p>
                 <p><strong>Tipo:</strong> <span id="info_tipo_contrato"></span></p>
                 <p><strong>Fecha:</strong> <span id="info_contract_date"></span></p>
+                <p><strong>Año del contrato:</strong> <span id="info_anio_contrato"></span></p>
             </div>
+            {% endif %}
 
             <!-- Campos específicos del Otrosí -->
             <h2>Datos del Otrosí</h2>
 
             <div class="form-group">
+                <label for="modifica_objeto">¿Modificar el objeto contractual?</label>
+                <select id="modifica_objeto" name="modifica_objeto" onchange="toggleObjeto()">
+                    <option value="si"{% if not edit_otrosi or edit_otrosi.modifica_objeto == 'si' %} selected{% endif %}>Modificar el objeto contractual</option>
+                    <option value="no"{% if edit_otrosi and edit_otrosi.modifica_objeto == 'no' %} selected{% endif %}>No se modifica el objeto contractual</option>
+                </select>
+            </div>
+
+            <div class="form-group" id="grupo_objeto">
                 <label for="contract_object">Objeto del Otrosí:</label>
-                <textarea id="contract_object" name="contract_object" required placeholder="Describa el objeto específico del Otrosí..."></textarea>
+                <textarea id="contract_object" name="contract_object" placeholder="Describa el objeto específico del Otrosí...">{% if edit_otrosi %}{{ edit_otrosi.contract_object }}{% endif %}</textarea>
             </div>
 
             <!-- ¿Se adiciona valor? (condicional) -->
@@ -59,11 +86,11 @@
                 <label>¿Adiciona valor al presente Otrosí?</label>
                 <div class="radio-group">
                     <label class="radio-inline">
-                        <input type="radio" name="adiciona_valor" value="si" onchange="toggleValor()" checked>
+                        <input type="radio" name="adiciona_valor" value="si" onchange="toggleValor()" {% if not edit_otrosi or edit_otrosi.adiciona_valor == 'si' %}checked{% endif %}>
                         Sí adiciono valor al presente otrosí
                     </label>
                     <label class="radio-inline">
-                        <input type="radio" name="adiciona_valor" value="no" onchange="toggleValor()">
+                        <input type="radio" name="adiciona_valor" value="no" onchange="toggleValor()" {% if edit_otrosi and edit_otrosi.adiciona_valor == 'no' %}checked{% endif %}>
                         No adiciono valor al otrosí
                     </label>
                 </div>
@@ -71,22 +98,32 @@
 
             <div class="form-group" id="grupo_valor">
                 <label for="value">Valor del Otrosí (solo números):</label>
-                <input type="number" min="0" step="1" id="value" name="value" required placeholder="Ej: 5000000">
+                <input type="number" min="0" step="1" id="value" name="value" required placeholder="Ej: 5000000" value="{% if edit_otrosi %}{{ edit_otrosi.value }}{% endif %}">
             </div>
 
             <div class="form-group">
                 <label for="contract_time">Duración del Otrosí:</label>
-                <input type="text" id="contract_time" name="contract_time" required placeholder="Ej: Treinta (30) días calendario">
+                <input type="text" id="contract_time" name="contract_time" required placeholder="Ej: Treinta (30) días calendario" value="{% if edit_otrosi %}{{ edit_otrosi.contract_time }}{% endif %}">
+            </div>
+
+            <!-- Fechas del plazo prorrogado (opcionales, solo informativas/consulta) -->
+            <div class="form-group">
+                <label for="fecha_inicio_otrosi">Fecha de inicio del Otrosí (opcional):</label>
+                <input type="date" id="fecha_inicio_otrosi" name="fecha_inicio_otrosi" value="{% if edit_otrosi %}{{ edit_otrosi.fecha_inicio_otrosi }}{% endif %}">
+            </div>
+            <div class="form-group">
+                <label for="fecha_fin_otrosi">Fecha de finalización del Otrosí (opcional):</label>
+                <input type="date" id="fecha_fin_otrosi" name="fecha_fin_otrosi" value="{% if edit_otrosi %}{{ edit_otrosi.fecha_fin_otrosi }}{% endif %}">
             </div>
 
             <div class="form-group">
                 <label for="special_observations">Observaciones Especiales del Otrosí:</label>
-                <textarea id="special_observations" name="special_observations" placeholder="Observaciones adicionales del Otrosí..."></textarea>
+                <textarea id="special_observations" name="special_observations" placeholder="Observaciones adicionales del Otrosí...">{% if edit_otrosi %}{{ edit_otrosi.special_observations }}{% endif %}</textarea>
             </div>
 
             <div class="form-actions">
                 <a href="/" class="btn-ghost"><i class="bi bi-arrow-left"></i> Volver al Menú</a>
-                <button type="submit" class="btn btn-otrosi"><i class="bi bi-file-earmark-pdf"></i> Generar Otrosí</button>
+                <button type="submit" class="btn btn-otrosi"><i class="bi bi-file-earmark-pdf"></i> {% if edit_otrosi %}Guardar cambios y reemplazar PDF{% else %}Generar Otrosí{% endif %}</button>
             </div>
         </form>
     </div>
@@ -118,16 +155,38 @@
             }
         }
 
-        // Estado inicial coherente con la opción marcada por defecto ("Sí").
+        // Muestra/oculta el campo de descripción del objeto según el selector
+        // "¿Modificar el objeto contractual?".
+        function toggleObjeto() {
+            const sel = document.getElementById('modifica_objeto');
+            const grupo = document.getElementById('grupo_objeto');
+            const input = document.getElementById('contract_object');
+            if (!sel || !grupo || !input) return;
+            if (sel.value === 'no') {
+                input.value = ''; input.required = false; grupo.classList.add('hidden');
+            } else {
+                input.required = true; grupo.classList.remove('hidden');
+            }
+        }
+
+        // Estado inicial coherente con las opciones marcadas por defecto.
         document.addEventListener('DOMContentLoaded', toggleValor);
+        document.addEventListener('DOMContentLoaded', toggleObjeto);
 
         function fillFields() {
             const select = document.getElementById('contrato_select');
+            if (!select) return;                 // modo edición: no hay desplegable
             const contractInfo = document.getElementById('contract_info');
+            const rowInput = document.getElementById('contract_row');
+            const indicador = document.getElementById('otrosi_num_indicator');
+            const indicadorVal = document.getElementById('otrosi_num_value');
 
             if (select.value) {
-                // Buscar el contrato seleccionado
-                const selectedContract = contratos.find(c => c.contract_number == select.value);
+                const opt = select.options[select.selectedIndex];
+                const rowId = opt.dataset.row;          // índice de fila exacto
+                rowInput.value = rowId;
+                // Buscar por fila (no por número) para no confundir números repetidos.
+                const selectedContract = contratos.find(c => String(c.row_index) === String(rowId));
 
                 if (selectedContract) {
                     // Mostrar información del contrato
@@ -135,13 +194,22 @@
                     document.getElementById('info_contractor_name').textContent = selectedContract.contractor_name || 'No especificado';
                     document.getElementById('info_tipo_contrato').textContent = selectedContract.tipo_contrato || 'No especificado';
                     document.getElementById('info_contract_date').textContent = selectedContract.contract_date || 'No especificado';
+                    document.getElementById('info_anio_contrato').textContent = selectedContract.anio_contrato || 'No especificado';
 
                     // Mostrar la sección de información
                     contractInfo.classList.remove('hidden');
+
+                    // Indicador del número de Otrosí que se elaborará para este contrato.
+                    if (indicador && indicadorVal) {
+                        indicadorVal.textContent = 'Otrosí N.° ' + (selectedContract.siguiente_otrosi || 1);
+                        indicador.classList.remove('hidden');
+                    }
                 }
             } else {
                 // Ocultar la información si no hay contrato seleccionado
+                rowInput.value = '';
                 contractInfo.classList.add('hidden');
+                if (indicador) indicador.classList.add('hidden');
             }
         }
     </script>

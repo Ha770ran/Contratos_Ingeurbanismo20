@@ -273,6 +273,11 @@
                                                             <i class="bi bi-file-earmark-word"></i> Word {{ ot.num }}
                                                         </a>
                                                     {% endif %}
+                                                    <a href="{{ url_for('editar_otrosi', row_index=info.row_index, k=ot.num) }}"
+                                                       class="btn btn-sm btn-warning"
+                                                       title="Editar el Otrosí No. {{ ot.num }} y reemplazar su PDF">
+                                                        <i class="bi bi-pencil-square"></i> Editar {{ ot.num }}
+                                                    </a>
                                                 {% endfor %}
                                             </div>
                                         {% else %}
